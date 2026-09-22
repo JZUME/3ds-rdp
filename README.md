@@ -22,6 +22,17 @@ source /etc/profile.d/devkit-env.sh
 
 Current toolchain notes and a place to paste package versions are in [docs/toolchain.md](docs/toolchain.md).
 
+## GitHub Codespaces
+
+The repo includes a [devcontainer](.devcontainer/devcontainer.json) based on the same `devkitpro/devkitarm` image used by CI. Open a codespace on this branch to verify a `.3dsx` build without installing the toolchain locally:
+
+- On GitHub: **Code → Codespaces → Create codespace on this branch**
+- Direct link (replace the ref if needed): https://codespaces.new/soup-bowl/3ds-rdp
+
+On first start, `postCreateCommand` prints toolchain versions and runs `make`. After that, `make` in the terminal rebuilds `3ds-rdp.3dsx`. Download that file from the codespace and copy it to `sdmc:/3ds/` on a console.
+
+The container runs as root because that is how the official image ships `/opt/devkitpro`. It does not call `dkp-pacman` at create time, so Codespaces is not blocked by pkg.devkitpro.org 403s.
+
 ## Build
 
 ```sh

@@ -22,7 +22,7 @@ export DEVKITARM="${DEVKITPRO}/devkitARM"
 export PATH="${DEVKITPRO}/tools/bin:${DEVKITARM}/bin:${PATH}"
 ```
 
-CI builds use the `devkitpro/devkitarm` container so GitHub-hosted runners do not need to hit the apt.devkitpro.org installer (that host currently blocks many CI/VPN networks).
+CI and the [GitHub Codespaces devcontainer](../.devcontainer/devcontainer.json) both use `devkitpro/devkitarm:latest`, so they do not need to hit the apt.devkitpro.org installer (that host currently blocks many CI/VPN/cloud networks).
 
 ## Expected packages
 
@@ -61,7 +61,7 @@ XferCommand = /usr/bin/wget -U "dkp-pacman" --passive-ftp -c -O %o %u
 
 After a successful `make`, run `./scripts/print-toolchain.sh` and keep this file in sync if versions moved.
 
-GitHub Actions builds `3ds-rdp.3dsx` in `devkitpro/devkitarm` and uploads it as an artifact. Use that log if a local install is blocked.
+GitHub Actions builds `3ds-rdp.3dsx` in `devkitpro/devkitarm` and uploads it as an artifact. A Codespace using `.devcontainer/devcontainer.json` is the same image: after create, `3ds-rdp.3dsx` should already be in the workspace root. Use that or the Actions artifact if a local install is blocked.
 
 ## Hardware verification
 
