@@ -1,0 +1,68 @@
+# Toolchain versions
+
+Recorded for issue T01. Re-run `make toolchain-info` (or `./scripts/print-toolchain.sh`) whenever the toolchain is updated and paste the output here.
+
+## Install
+
+On Debian/Ubuntu, using [devkitPro pacman](https://devkitpro.org/wiki/devkitPro_pacman):
+
+```sh
+wget -U "dkp-apt" https://apt.devkitpro.org/install-devkitpro-pacman
+chmod +x ./install-devkitpro-pacman
+sudo ./install-devkitpro-pacman
+sudo dkp-pacman -S --noconfirm 3ds-dev
+source /etc/profile.d/devkit-env.sh
+```
+
+Required environment:
+
+```sh
+export DEVKITPRO=/opt/devkitpro
+export DEVKITARM="${DEVKITPRO}/devkitARM"
+export PATH="${DEVKITPRO}/tools/bin:${DEVKITARM}/bin:${PATH}"
+```
+
+CI and the [GitHub Codespaces devcontainer](../.devcontainer/devcontainer.json) both use `devkitpro/devkitarm:latest`, so they do not need to hit the apt.devkitpro.org installer (that host currently blocks many CI/VPN/cloud networks).
+
+## Expected packages
+
+Install the `3ds-dev` group. The bootstrap needs at least:
+
+| Package | Role |
+| --- | --- |
+| `devkitARM` | ARM compiler and `3ds_rules` |
+| `libctru` | 3DS OS services (apt, gfx, hid, console) |
+| `3dstools` | `.3dsx` / `.smdh` packaging |
+| `general-tools` | helper binaries used by the template Makefile |
+| `devkit-env` | `/etc/profile.d/devkit-env.sh` |
+
+`citro2d` / `citro3d` come with `3ds-dev` but are not linked in T01.
+
+## Current `3ds-dev` package versions
+
+Read from the `dkp-libs` package database on 22 September 2026. These are the versions a current `dkp-pacman -S 3ds-dev` install should resolve to; confirm with `./scripts/print-toolchain.sh` after installing.
+
+| Package | Version |
+| --- | --- |
+| `devkitARM` | r68-1 |
+| `devkitarm-crtls` | 1.2.6-1 |
+| `devkitarm-newlib` | 4.6.0.20260123-5 |
+| `libctru` | 2.7.0-1 |
+| `citro3d` | 1.7.1-2 |
+| `citro2d` | 1.7.0-1 |
+| `3ds-cmake` | 1.5.2-1 |
+| `3ds-examples` | 20240917-1 |
+
+Host-side tools (`3dstools`, `picasso`, `tex3ds`, `general-tools`) live in the `dkp-linux` repo. If `dkp-pacman -Sy` returns HTTP 403, set this in `/opt/devkitpro/pacman/etc/pacman.conf` and retry:
+
+```
+XferCommand = /usr/bin/wget -U "dkp-pacman" --passive-ftp -c -O %o %u
+```
+
+After a successful `make`, run `./scripts/print-toolchain.sh` and keep this file in sync if versions moved.
+
+GitHub Actions builds `3ds-rdp.3dsx` in `devkitpro/devkitarm` and uploads it as an artifact. A Codespace using `.devcontainer/devcontainer.json` is the same image: after create, `3ds-rdp.3dsx` should already be in the workspace root. Use that or the Actions artifact if a local install is blocked.
+
+## Hardware verification
+
+**Pending.** T01 requires the app to start and exit on a real 3DS, or for this fact to be recorded. This bootstrap has not been run on hardware in this change.
