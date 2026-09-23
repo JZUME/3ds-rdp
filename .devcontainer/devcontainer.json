@@ -1,0 +1,37 @@
+{
+	"name": "3DS RDP",
+	"image": "devkitpro/devkitarm:latest",
+	"remoteUser": "root",
+	"containerEnv": {
+		"DEVKITPRO": "/opt/devkitpro",
+		"DEVKITARM": "/opt/devkitpro/devkitARM"
+	},
+	"remoteEnv": {
+		"DEVKITPRO": "/opt/devkitpro",
+		"DEVKITARM": "/opt/devkitpro/devkitARM",
+		"PATH": "/opt/devkitpro/tools/bin:/opt/devkitpro/devkitARM/bin:${containerEnv:PATH}"
+	},
+	"postCreateCommand": "./scripts/print-toolchain.sh && make",
+	"customizations": {
+		"codespaces": {
+			"openFiles": ["README.md"]
+		},
+		"vscode": {
+			"extensions": [
+				"ms-vscode.cpptools",
+				"ms-vscode.makefile-tools"
+			],
+			"settings": {
+				"C_Cpp.default.compilerPath": "/opt/devkitpro/devkitARM/bin/arm-none-eabi-gcc",
+				"C_Cpp.default.intelliSenseMode": "gcc-arm",
+				"C_Cpp.default.cStandard": "c11",
+				"C_Cpp.default.defines": ["__3DS__"],
+				"C_Cpp.default.includePath": [
+					"${workspaceFolder}/include",
+					"/opt/devkitpro/libctru/include"
+				],
+				"makefile.configureOnOpen": true
+			}
+		}
+	}
+}
