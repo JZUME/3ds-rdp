@@ -1,0 +1,139 @@
+#include <malloc.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <3ds.h>
+
+#include "app_version.h"
+#include "diag/diag.h"
+#include "platform/platform.h"
+
+/* Rotate to diag.log.1 once the log passes this size so the SD file stays bounded. */
+#define DIAG_LOG_MAX_BYTES (256 * 1024)
+
+static FILE *s_log;
+static u64 s_start_ms;
+static u32 s_heap_peak;
+
+u64 diag_now_ms(void)
+{
+	return svcGetSystemTick() / (u64)(SYSCLOCK_ARM11 / 1000);
+}
+
+void diag_mem_sample(diag_mem *out)
+{
+	struct mallinfo info = mallinfo();
+
+	if (info.uordblks > s_heap_peak) {
+		s_heap_peak = info.uordblks;
+	}
+
+	out->heap_used = info.uordblks;
+	out->heap_peak = s_heap_peak;
+	out->heap_arena = info.arena;
+	out->linear_free = linearSpaceFree();
+}
+
+static void rotate_log(void)
+{
+	struct stat st;
+
+	if (stat(DIAG_LOG_PATH, &st) == 0 && st.st_size > DIAG_LOG_MAX_BYTES) {
+		remove(DIAG_LOG_PATH ".1");
+		rename(DIAG_LOG_PATH, DIAG_LOG_PATH ".1");
+	}
+}
+
+bool diag_init(void)
+{
+	diag_mem mem;
+	char stamp[32] = "unknown time";
+	time_t now = time(NULL);
+	struct tm *tm = localtime(&now);
+
+	s_start_ms = diag_now_ms();
+	diag_mem_sample(&mem);
+
+	mkdir("sdmc:/3ds", 0777);
+	mkdir(DIAG_DIR, 0777);
+	rotate_log();
+	s_log = fopen(DIAG_LOG_PATH, "a");
+
+	if (tm != NULL) {
+		strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", tm);
+	}
+
+	if (s_log != NULL) {
+		fprintf(s_log, "\n=== %s %s (%s) %s, %s ===\n", APP_NAME, APP_VERSION, APP_MILESTONE, stamp,
+			platform_is_new_3ds() ? "New 3DS" : "Old 3DS");
+		fprintf(s_log, "mem start heap %luK arena %luK linear free %luK\n", mem.heap_used / 1024,
+			mem.heap_arena / 1024, mem.linear_free / 1024);
+		fflush(s_log);
+	}
+
+	return s_log != NULL;
+}
+
+void diag_exit(void)
+{
+	diag_mem mem;
+
+	if (s_log == NULL) {
+		return;
+	}
+
+	diag_mem_sample(&mem);
+	fprintf(s_log, "mem end heap %luK peak %luK linear free %luK\n", mem.heap_used / 1024,
+		mem.heap_peak / 1024, mem.linear_free / 1024);
+	fprintf(s_log, "=== session end ===\n");
+	fclose(s_log);
+	s_log = NULL;
+}
+
+static void write_line(const char *screen, const char *file)
+{
+	platform_select_bottom();
+	printf("%s\n", screen);
+
+	if (s_log != NULL) {
+		fprintf(s_log, "[%8lu] %s\n", (unsigned long)(diag_now_ms() - s_start_ms), file);
+		/* Flush every line so a crash or power-off still leaves the log behind. */
+		fflush(s_log);
+	}
+}
+
+void diag_logf(const char *fmt, ...)
+{
+	char line[160];
+	va_list args;
+
+	va_start(args, fmt);
+	vsnprintf(line, sizeof(line), fmt, args);
+	va_end(args);
+
+	write_line(line, line);
+}
+
+void diag_stage(const char *stage, bool ok, u32 elapsed_ms, const char *fmt, ...)
+{
+	char detail[96];
+	char screen[128];
+	char file[224];
+	diag_mem mem;
+	va_list args;
+
+	va_start(args, fmt);
+	vsnprintf(detail, sizeof(detail), fmt, args);
+	va_end(args);
+
+	diag_mem_sample(&mem);
+
+	snprintf(screen, sizeof(screen), "%-7s %-4s %5lums %s", stage, ok ? "ok" : "FAIL",
+		(unsigned long)elapsed_ms, detail);
+	snprintf(file, sizeof(file), "%-7s %-4s %5lu ms  heap %luK peak %luK linear %luK  %s", stage,
+		ok ? "ok" : "FAIL", (unsigned long)elapsed_ms, mem.heap_used / 1024, mem.heap_peak / 1024,
+		mem.linear_free / 1024, detail);
+
+	write_line(screen, file);
+}

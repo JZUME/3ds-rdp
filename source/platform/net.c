@@ -1,0 +1,279 @@
+#include <arpa/inet.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <malloc.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#include <3ds.h>
+
+#include "diag/diag.h"
+#include "platform/net.h"
+
+#define SOC_ALIGN 0x1000
+#define SOC_BUFFER_SIZE 0x100000
+
+static u32 *s_soc_buffer;
+static bool s_soc_ready;
+static bool s_ac_ready;
+
+bool net_init(void)
+{
+	Result rc;
+	u64 start = diag_now_ms();
+
+	if (s_soc_ready) {
+		return true;
+	}
+
+	s_soc_buffer = memalign(SOC_ALIGN, SOC_BUFFER_SIZE);
+	if (s_soc_buffer == NULL) {
+		diag_stage("soc", false, 0, "no memory for %d KiB buffer", SOC_BUFFER_SIZE / 1024);
+		return false;
+	}
+
+	rc = socInit(s_soc_buffer, SOC_BUFFER_SIZE);
+	if (R_FAILED(rc)) {
+		diag_stage("soc", false, (u32)(diag_now_ms() - start), "socInit 0x%08lX", (unsigned long)rc);
+		free(s_soc_buffer);
+		s_soc_buffer = NULL;
+		return false;
+	}
+	s_soc_ready = true;
+
+	/* ac is only used to report Wi-Fi state; sockets still work without it. */
+	s_ac_ready = R_SUCCEEDED(acInit());
+
+	diag_stage("soc", true, (u32)(diag_now_ms() - start), "%d KiB buffer", SOC_BUFFER_SIZE / 1024);
+	return true;
+}
+
+void net_exit(void)
+{
+	if (s_ac_ready) {
+		acExit();
+		s_ac_ready = false;
+	}
+
+	if (s_soc_ready) {
+		socExit();
+		s_soc_ready = false;
+	}
+
+	free(s_soc_buffer);
+	s_soc_buffer = NULL;
+}
+
+bool net_ready(void)
+{
+	return s_soc_ready;
+}
+
+const char *net_stage_name(net_stage stage)
+{
+	static const char *const names[NET_STAGE_COUNT] = {
+		[NET_STAGE_INIT] = "init",
+		[NET_STAGE_WIFI] = "wifi",
+		[NET_STAGE_DNS] = "dns",
+		[NET_STAGE_SOCKET] = "socket",
+		[NET_STAGE_CONNECT] = "connect",
+		[NET_STAGE_CLOSE] = "close",
+	};
+
+	return stage < NET_STAGE_COUNT ? names[stage] : "?";
+}
+
+const char *net_error_text(const net_result *result)
+{
+	if (result->ok) {
+		return "ok";
+	}
+
+	switch (result->failed_stage) {
+	case NET_STAGE_INIT:
+		return "socket service not running";
+	case NET_STAGE_WIFI:
+		return "Wi-Fi not connected";
+	case NET_STAGE_DNS:
+		return gai_strerror(result->error);
+	default:
+		break;
+	}
+
+	switch (result->error) {
+	case ETIMEDOUT:
+		return "timed out (unreachable/filtered)";
+	case ECONNREFUSED:
+		return "refused (nothing listening)";
+	case EHOSTUNREACH:
+		return "host unreachable";
+	case ENETUNREACH:
+		return "network unreachable";
+	default:
+		return strerror(result->error);
+	}
+}
+
+static u32 since(u64 start)
+{
+	return (u32)(diag_now_ms() - start);
+}
+
+static bool fail(net_result *out, net_stage stage, int error, u64 stage_start)
+{
+	out->ok = false;
+	out->failed_stage = stage;
+	out->error = error;
+	diag_stage(net_stage_name(stage), false, since(stage_start), "%s", net_error_text(out));
+	return false;
+}
+
+static bool check_wifi(net_result *out)
+{
+	u64 start = diag_now_ms();
+	u32 status = 0;
+	struct in_addr local;
+
+	if (s_ac_ready && R_SUCCEEDED(ACU_GetWifiStatus(&status)) && status == 0) {
+		return fail(out, NET_STAGE_WIFI, ENETDOWN, start);
+	}
+
+	local.s_addr = (in_addr_t)gethostid();
+	diag_stage("wifi", true, since(start), "local %s", inet_ntoa(local));
+	return true;
+}
+
+static bool resolve(const char *host, u16 port, struct sockaddr_in *addr, net_result *out)
+{
+	u64 start = diag_now_ms();
+	struct addrinfo hints;
+	struct addrinfo *res = NULL;
+	int rc;
+
+	memset(&hints, 0, sizeof(hints));
+	hints.ai_family = AF_INET;
+	hints.ai_socktype = SOCK_STREAM;
+
+	rc = getaddrinfo(host, NULL, &hints, &res);
+	out->dns_ms = since(start);
+	if (rc != 0 || res == NULL) {
+		if (res != NULL) {
+			freeaddrinfo(res);
+		}
+		return fail(out, NET_STAGE_DNS, rc != 0 ? rc : EAI_NONAME, start);
+	}
+
+	memcpy(addr, res->ai_addr, sizeof(*addr));
+	freeaddrinfo(res);
+	addr->sin_family = AF_INET;
+	addr->sin_port = htons(port);
+
+	snprintf(out->peer, sizeof(out->peer), "%s", inet_ntoa(addr->sin_addr));
+	diag_stage("dns", true, out->dns_ms, "%s", out->peer);
+	return true;
+}
+
+/* Non-blocking connect bounded by timeout_ms. Returns 0 or an errno value. */
+static int connect_bounded(int fd, const struct sockaddr_in *addr, u32 timeout_ms)
+{
+	struct pollfd pfd;
+	int flags = fcntl(fd, F_GETFL, 0);
+	int err = 0;
+	socklen_t len = sizeof(err);
+	int rc;
+
+	if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+		return errno;
+	}
+
+	if (connect(fd, (const struct sockaddr *)addr, sizeof(*addr)) == 0) {
+		return 0;
+	}
+	if (errno != EINPROGRESS) {
+		return errno;
+	}
+
+	pfd.fd = fd;
+	pfd.events = POLLOUT;
+	pfd.revents = 0;
+
+	rc = poll(&pfd, 1, (int)timeout_ms);
+	if (rc < 0) {
+		return errno;
+	}
+	if (rc == 0) {
+		return ETIMEDOUT;
+	}
+
+	if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) < 0) {
+		/* Fall back to asking connect() again: EISCONN means it completed. */
+		if (connect(fd, (const struct sockaddr *)addr, sizeof(*addr)) == 0 || errno == EISCONN) {
+			return 0;
+		}
+		return errno;
+	}
+
+	return err;
+}
+
+bool net_tcp_probe(const char *host, u16 port, u32 timeout_ms, net_result *out)
+{
+	u64 total_start = diag_now_ms();
+	u64 start;
+	struct sockaddr_in addr;
+	int fd;
+	int err;
+
+	memset(out, 0, sizeof(*out));
+
+	if (!s_soc_ready) {
+		fail(out, NET_STAGE_INIT, ENETDOWN, total_start);
+		goto done;
+	}
+
+	if (!check_wifi(out) || !resolve(host, port, &addr, out)) {
+		goto done;
+	}
+
+	start = diag_now_ms();
+	fd = socket(AF_INET, SOCK_STREAM, 0);
+	if (fd < 0) {
+		fail(out, NET_STAGE_SOCKET, errno, start);
+		goto done;
+	}
+
+	start = diag_now_ms();
+	err = connect_bounded(fd, &addr, timeout_ms);
+	out->connect_ms = since(start);
+	if (err != 0) {
+		fail(out, NET_STAGE_CONNECT, err, start);
+	} else {
+		diag_stage("connect", true, out->connect_ms, "%s:%u", out->peer, port);
+	}
+
+	/* Always tear the socket down, including after a failed or timed-out connect. */
+	start = diag_now_ms();
+	if (err == 0) {
+		shutdown(fd, SHUT_RDWR);
+	}
+	if (close(fd) != 0) {
+		int close_err = errno;
+		if (err == 0) {
+			fail(out, NET_STAGE_CLOSE, close_err, start);
+			goto done;
+		}
+		diag_stage("close", false, since(start), "%s", strerror(close_err));
+	} else {
+		diag_stage("close", true, since(start), "fd %d", fd);
+	}
+
+	out->ok = err == 0;
+
+done:
+	out->total_ms = since(total_start);
+	return out->ok;
+}
