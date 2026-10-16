@@ -2,7 +2,7 @@
 
 Native Homebrew RDP client for Nintendo 3DS. Direct connection to a stock Microsoft RDP host, including Network Level Authentication, is the project go/no-go condition. See [docs/technical-basis.md](docs/technical-basis.md).
 
-This repository currently contains the T01 bootstrap: a `devkitARM` / `libctru` application that builds a `.3dsx`, shows a top-screen status display, and shuts down cleanly. FreeRDP is **not** vendored yet.
+This repository currently contains the T01 bootstrap: a `devkitARM` / `libctru` application that builds a `.3dsx`, shows a top-screen status display, and shuts down cleanly. FreeRDP is **not** vendored and is **not** yet built for 3DS; the pinned upstream versions and the minimal FreeRDP/WinPR profile are recorded in [docs/freerdp-audit.md](docs/freerdp-audit.md) (T03).
 
 ## Prerequisites
 
@@ -46,6 +46,14 @@ make clean              # remove build outputs
 make toolchain-info     # print compiler and dkp package versions
 ```
 
+### FreeRDP desktop reference build
+
+```sh
+./scripts/freerdp-reference-build.sh
+```
+
+Builds the pinned FreeRDP and OpenSSL with the minimal profile from `cmake/freerdp-minimal.cmake` on a Linux host (not the 3DS) and prints size and dependency reports. Sources and build output go to `.freerdp/`. See [docs/freerdp-audit.md](docs/freerdp-audit.md).
+
 ## Run
 
 Copy `3ds-rdp.3dsx` to `sdmc:/3ds/` and launch it from the Homebrew Launcher. Press **START** to return to the launcher.
@@ -59,10 +67,11 @@ Copy `3ds-rdp.3dsx` to `sdmc:/3ds/` and launch it from the Homebrew Launcher. Pr
 | `source/` / `include/` | Application entry and shared headers |
 | `source/platform/` | 3DS services: init, input, shutdown |
 | `source/graphics/` | Display / status rendering |
-| `source/rdp/` | FreeRDP/WinPR client backend (empty until T03+) |
+| `source/rdp/` | FreeRDP/WinPR client backend (empty until T05) |
 | `source/ui/` | Lower-screen keyboard and pointer (T10–T12) |
+| `cmake/` / `scripts/freerdp-*` | Minimal FreeRDP/WinPR profile, upstream pins and the desktop reference build (T03) |
 | `docs/` | Technical basis and toolchain record |
 
 ## Status
 
-Milestone A is port viability. The next tasks are a network/diagnostics harness (T02) and a stripped FreeRDP/WinPR cross-build (T03–T05), then an NLA session on unmodified Windows (T06–T08).
+Milestone A is port viability. T03 (FreeRDP/WinPR audit and desktop reference build) is recorded in [docs/freerdp-audit.md](docs/freerdp-audit.md). The next tasks are a network/diagnostics harness (T02) and the WinPR and FreeRDP cross-builds (T04–T05), then an NLA session on unmodified Windows (T06–T08).

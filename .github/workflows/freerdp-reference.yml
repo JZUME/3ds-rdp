@@ -1,0 +1,37 @@
+name: FreeRDP reference build
+
+on:
+  push:
+    paths:
+      - cmake/freerdp-minimal.cmake
+      - scripts/freerdp-*
+      - .github/workflows/freerdp-reference.yml
+  pull_request:
+    paths:
+      - cmake/freerdp-minimal.cmake
+      - scripts/freerdp-*
+      - .github/workflows/freerdp-reference.yml
+  workflow_dispatch:
+
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake ninja-build
+
+      - name: Build minimal FreeRDP/WinPR (desktop reference)
+        run: ./scripts/freerdp-reference-build.sh | tee freerdp-reference-report.txt
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: freerdp-reference
+          path: |
+            freerdp-reference-report.txt
+            .freerdp/build/freerdp/sfreerdp.map
+            .freerdp/build/*.log
