@@ -11,7 +11,7 @@ The `.3dsx` contains a TCP probe used to check 3DS networking before FreeRDP is 
 | **B** | Cancel the connect in progress (non-blocking mode) and stop the run |
 | **X** | Edit host (software keyboard) |
 | **Y** | Edit port (number pad) |
-| **L** | Toggle connect mode (non-blocking / blocking) |
+| **L** | Toggle connect mode (non-blocking / blocking) for this session only |
 | **START** | Exit |
 
 The top screen shows the configuration, the last result and run progress. While a non-blocking connect is waiting, its status line counts up to the timeout. If the counter stops moving, a socket call has stalled. The bottom screen shows the log as it is written.
@@ -25,7 +25,6 @@ host=192.168.1.20
 port=3390
 timeout_ms=5000
 attempts=10
-connect_mode=nonblocking
 ```
 
 | Key | Default | Range |
@@ -34,7 +33,6 @@ connect_mode=nonblocking
 | `port` | `3389` | 1–65535 |
 | `timeout_ms` | `5000` | 500–30000, connect stage only |
 | `attempts` | `10` | 1–100, used by **R** |
-| `connect_mode` | `nonblocking` | `nonblocking` or `blocking` |
 
 No credentials belong in this file, and the harness never asks for or logs any.
 
@@ -53,17 +51,30 @@ Each probe reports these stages in order and stops at the first failure. The soc
 
 DNS uses the system resolver, which applies its own timeout; the harness cannot shorten it. Every other stage is bounded in the default non-blocking mode.
 
-`connect_mode=blocking` swaps the bounded connect for a plain blocking `connect()`, limited only by the 3DS stack's own TCP timeout. It is a cross-check: if blocking connects succeed where non-blocking ones fail, the harness is at fault rather than the network.
+Blocking mode (**L**) swaps the bounded connect for a plain blocking `connect()`. It is a cross-check: if blocking connects succeed where non-blocking ones fail, the harness is at fault rather than the network. Blocking mode has no timeout of ours and cannot be cancelled. On a New 3DS, a blocking connect to a filtered port or an unused address was still waiting after 3 minutes. The mode therefore always starts as non-blocking and is never saved, and the top screen warns while blocking mode is on.
 
-The non-blocking connect waits in 20 ms `poll` slices. After each slice, `getpeername()` checks whether the socket is connected. `connect()` is then called again: `EISCONN` means connected, `EALREADY`/`EINPROGRESS` means still connecting, and anything else is the failure. On a New 3DS, `SO_ERROR` still read `EINPROGRESS` after the connection was up, and `poll` returned only at its timeout, so neither one is used to decide the outcome.
+The non-blocking connect waits in 20 ms `poll` slices. After each slice:
 
-The connect line ends with raw values in brackets, e.g. `[polls 1 rev 0x10 recheck 0 so_error -26]`:
+1. `connect()` is called again. `EISCONN` means connected, `EALREADY`/`EINPROGRESS` means still connecting, and anything else is the failure.
+2. If it is still reported as connecting but `poll` set `POLLOUT`, a one-byte `recv(MSG_PEEK)` decides. "Would block" means connected, `ENOTCONN` means still connecting, and any other error is the failure.
+
+Three usual checks gave wrong answers on a New 3DS, so none of them is used to decide the outcome:
+
+- `SO_ERROR` still read `EINPROGRESS` after the connection was up.
+- `poll` returned only at its timeout.
+- `getpeername()` succeeded on a socket the host had refused.
+
+The 3DS reports a refused connect as `ECONNRESET`. The harness shows that as `refused/reset by host`.
+
+The connect line ends with raw values in brackets, e.g. `[by connect, polls 1 rev 0x10 recheck 0 peek 0 so_error 0]`:
 
 | Value | Meaning |
 | --- | --- |
+| `by` | which check decided: `connect`, `peek`, `deadline`, `cancel` or `first connect` |
 | `polls` | number of `poll` slices waited |
 | `rev` | the last `revents`, in raw 3DS flags |
 | `recheck` | the newlib errno from the last `connect()` recheck (`0` if none ran) |
+| `peek` | the newlib errno from the last `recv` peek (`0` if none ran, or connected) |
 | `so_error` | the raw `SO_ERROR` value |
 
 libctru does not convert `revents` or `SO_ERROR` from the 3DS stack's own numbering. They are recorded as-is for debugging.
@@ -77,14 +88,14 @@ Lines are appended to `sdmc:/3ds/3ds-rdp/diag.log` and flushed one at a time, so
 Each line starts with milliseconds since app start. Stage lines also carry newlib heap in use, peak heap in use for the session, and free linear memory. An illustrative excerpt (not captured from hardware):
 
 ```
-=== 3DS RDP 0.0.4 (T02 network harness) 2026-10-16 21:04:11, New 3DS ===
+=== 3DS RDP 0.0.6 (T02 network harness) 2026-10-16 21:04:11, New 3DS ===
 mem start heap 0K arena 0K linear free 28123K
 [      12] soc     ok       3 ms  heap 1024K peak 1024K linear 28123K  1024 KiB buffer
 [    9120] run: 10 x 192.168.1.20:3390 timeout 5000ms nonblocking
 [    9121] #1 192.168.1.20:3390
 [    9123] wifi    ok       1 ms  heap 1024K peak 1024K linear 28123K  local 192.168.1.42
 [    9131] dns     ok       8 ms  heap 1024K peak 1025K linear 28123K  192.168.1.20
-[    9140] connect ok       9 ms  heap 1024K peak 1025K linear 28123K  192.168.1.20:3390 [polls 1 rev 0x10 recheck 0 so_error -26]
+[    9140] connect ok       9 ms  heap 1024K peak 1025K linear 28123K  192.168.1.20:3390 [by connect, polls 1 rev 0x10 recheck 0 peek 0 so_error 0]
 [    9141] close   ok       0 ms  heap 1024K peak 1025K linear 28123K  fd 3
 ...
 [    9300] run done: 10/10 ok
@@ -132,8 +143,13 @@ Record results here: model, firmware, each case above, the `soc` heap figure and
 
 ### 0.0.4, New 3DS, 2026-10-18
 
-- Non-blocking mode connected to 192.168.1.12:3389 11 out of 11 times (a single probe, then a 10-attempt run). Each connect took 21–23 ms with `[polls 1 rev 0x10 recheck 0 so_error 0]`, so `getpeername()` confirmed the connection after one slice. The extra ~15 ms compared with blocking mode is the 20 ms slice, since `poll` does not wake early.
+- Non-blocking mode connected to 192.168.1.12:3389 11 out of 11 times (a single probe, then a 10-attempt run). Each connect took 21–23 ms with `[polls 1 rev 0x10 recheck 0 so_error 0]`, so `getpeername()` reported the connection after one slice. That check later proved unreliable (below), but blocking mode confirmed the host was reachable. The extra ~15 ms compared with blocking mode is the 20 ms slice, since `poll` does not wake early.
 - Blocking mode, 10-attempt run against the same host: 10 out of 10 connected in 5–14 ms.
 - Heap was 1041K before and after both runs and 17K at exit. Nothing hung.
 
-Still to do on 0.0.4: a closed port and an unused address in non-blocking mode (both failure paths changed in this version), plus a 100-attempt run.
+Second 0.0.4 session:
+
+- A closed port (192.168.1.12:3390) in blocking mode failed in 21 ms with `ECONNRESET`, which is how the 3DS reports a refusal. In non-blocking mode the same probe wrongly reported `connect ok` (`rev 0x00 recheck 0`): `getpeername()` succeeded even though the connection had been refused. Fixed in 0.0.6.
+- Blocking mode against 192.168.1.1:3389 (filtered) and 192.168.1.251 (unused) never returned. The first was abandoned after about 3 minutes. Blocking mode had been saved in the config from an earlier session. From 0.0.6 the mode is per-session only.
+
+Still to do on 0.0.6, in non-blocking mode: an open port, a closed port, a filtered port, an unused address, and a 100-attempt run.

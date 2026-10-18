@@ -118,9 +118,9 @@ void diag_logf(const char *fmt, ...)
 
 void diag_stage(const char *stage, bool ok, u32 elapsed_ms, const char *fmt, ...)
 {
-	char detail[96];
-	char screen[128];
-	char file[224];
+	char detail[160];
+	char screen[192];
+	char file[288];
 	diag_mem mem;
 	va_list args;
 

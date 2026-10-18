@@ -25,7 +25,6 @@ typedef struct {
 	u16 port;
 	u32 timeout_ms;
 	u32 attempts;
-	bool blocking;
 } harness_config;
 
 typedef struct {
@@ -41,6 +40,8 @@ typedef struct {
 } harness_run;
 
 static harness_config s_config;
+/* Session only: a blocking connect has no timeout of ours, so never persist it. */
+static bool s_blocking;
 static harness_run s_run;
 static bool s_running;
 static bool s_have_result;
@@ -76,7 +77,6 @@ static void load_config(void)
 	s_config.port = DEFAULT_PORT;
 	s_config.timeout_ms = DEFAULT_TIMEOUT_MS;
 	s_config.attempts = DEFAULT_ATTEMPTS;
-	s_config.blocking = false;
 
 	file = fopen(NET_HARNESS_CONFIG_PATH, "r");
 	if (file == NULL) {
@@ -107,8 +107,6 @@ static void load_config(void)
 			s_config.timeout_ms = clamp_u32(strtoul(value, NULL, 10), TIMEOUT_MIN_MS, TIMEOUT_MAX_MS);
 		} else if (strcmp(key, "attempts") == 0) {
 			s_config.attempts = clamp_u32(strtoul(value, NULL, 10), 1, ATTEMPTS_MAX);
-		} else if (strcmp(key, "connect_mode") == 0) {
-			s_config.blocking = strcmp(value, "blocking") == 0;
 		}
 	}
 
@@ -129,7 +127,6 @@ static void save_config(void)
 	fprintf(file, "port=%u\n", s_config.port);
 	fprintf(file, "timeout_ms=%lu\n", (unsigned long)s_config.timeout_ms);
 	fprintf(file, "attempts=%lu\n", (unsigned long)s_config.attempts);
-	fprintf(file, "connect_mode=%s\n", s_config.blocking ? "blocking" : "nonblocking");
 	fclose(file);
 }
 
@@ -137,7 +134,7 @@ void net_harness_init(void)
 {
 	load_config();
 	diag_logf("probe %s:%u timeout %lums %s", s_config.host[0] ? s_config.host : "(no host)", s_config.port,
-		(unsigned long)s_config.timeout_ms, s_config.blocking ? "blocking" : "nonblocking");
+		(unsigned long)s_config.timeout_ms, s_blocking ? "blocking" : "nonblocking");
 }
 
 void net_harness_draw(void)
@@ -148,8 +145,7 @@ void net_harness_draw(void)
 	printf("\x1b[14;2Hport      %-5u", s_config.port);
 	printf("\x1b[15;2Htimeout   %-5lu ms   attempts %-3lu", (unsigned long)s_config.timeout_ms,
 		(unsigned long)s_config.attempts);
-	printf("\x1b[16;2Hconnect   %-12s sockets %-12s", s_config.blocking ? "blocking" : "non-blocking",
-		net_ready() ? "ready" : "unavailable");
+	printf("\x1b[16;2Hconnect   %-30s", s_blocking ? "BLOCKING - no timeout, may hang" : "non-blocking");
 
 	if (s_have_result && s_last.ok) {
 		printf("\x1b[18;2Hlast      %-36.36s", "");
@@ -169,7 +165,7 @@ void net_harness_draw(void)
 			s_running ? "  (B stops)" : "");
 	}
 
-	printf("\x1b[17;2Hstatus    %-36.36s", s_running ? "running" : "idle");
+	printf("\x1b[17;2Hstatus    %-36.36s", !net_ready() ? "sockets unavailable" : (s_running ? "running" : "idle"));
 
 	printf("\x1b[21;2HA probe once     R run x%-3lu   B stop", (unsigned long)s_config.attempts);
 	printf("\x1b[22;2HX edit host      Y edit port  L connect mode");
@@ -236,7 +232,7 @@ static void start_run(u32 attempts)
 	s_running = true;
 
 	diag_logf("run: %lu x %s:%u timeout %lums %s", (unsigned long)attempts, s_config.host, s_config.port,
-		(unsigned long)s_config.timeout_ms, s_config.blocking ? "blocking" : "nonblocking");
+		(unsigned long)s_config.timeout_ms, s_blocking ? "blocking" : "nonblocking");
 }
 
 static void finish_run(bool cancelled)
@@ -292,10 +288,10 @@ static void run_one(void)
 	diag_logf("#%lu %s:%u", (unsigned long)(s_run.done + 1), s_config.host, s_config.port);
 
 	platform_select_top();
-	printf("\x1b[17;2Hstatus    %-36.36s", s_config.blocking ? "connecting (blocking, no cancel)" : "connecting");
+	printf("\x1b[17;2Hstatus    %-36.36s", s_blocking ? "connecting (blocking, no cancel)" : "connecting");
 	platform_flush_screen();
 
-	net_tcp_probe(s_config.host, s_config.port, s_config.timeout_ms, s_config.blocking, connect_wait, &s_last);
+	net_tcp_probe(s_config.host, s_config.port, s_config.timeout_ms, s_blocking, connect_wait, &s_last);
 	s_have_result = true;
 	s_run.done++;
 
@@ -344,9 +340,8 @@ void net_harness_update(u32 keys_down, u32 keys_held)
 	} else if (keys_down & KEY_Y) {
 		edit_port();
 	} else if (keys_down & KEY_L) {
-		s_config.blocking = !s_config.blocking;
-		save_config();
-		diag_logf("connect mode %s", s_config.blocking ? "blocking" : "nonblocking");
+		s_blocking = !s_blocking;
+		diag_logf("connect mode %s (this session only)", s_blocking ? "blocking" : "nonblocking");
 	} else {
 		return;
 	}

@@ -109,6 +109,9 @@ const char *net_error_text(const net_result *result)
 		return "timed out (unreachable/filtered)";
 	case ECONNREFUSED:
 		return "refused (nothing listening)";
+	case ECONNRESET:
+		/* The 3DS stack reports a refused connect as a reset. */
+		return result->failed_stage == NET_STAGE_CONNECT ? "refused/reset by host" : "reset by peer";
 	case EHOSTUNREACH:
 		return "host unreachable";
 	case ENETUNREACH:
@@ -129,10 +132,12 @@ const char *net_error_text(const net_result *result)
 }
 
 typedef struct {
-	int polls;    /* poll slices waited */
-	int revents;  /* last revents, raw 3DS flags */
-	int recheck;  /* errno from the last connect() recheck, 0 if none */
-	int so_error; /* raw 3DS stack value, logged only */
+	int polls;          /* poll slices waited */
+	int revents;        /* last revents, raw 3DS flags */
+	int recheck;        /* errno from the last connect() recheck, 0 if none */
+	int peek;           /* errno from the last recv() peek, 0 if none */
+	int so_error;       /* raw 3DS stack value, logged only */
+	const char *by;     /* which check decided the outcome */
 } connect_trace;
 
 static u32 since(u64 start)
@@ -211,15 +216,20 @@ static void note_slow(const char *call, u64 start)
 	errno = saved;
 }
 
-static bool is_connected(int fd)
+/*
+ * Peek at a socket whose connect() is still reported as pending. Returns 0
+ * if it is connected (no data yet, data waiting or an orderly close),
+ * ENOTCONN if it is still connecting, or the error that ended it.
+ */
+static int peek_state(int fd)
 {
-	struct sockaddr_in peer;
-	socklen_t len = sizeof(peer);
 	u64 start = diag_now_ms();
-	bool connected = getpeername(fd, (struct sockaddr *)&peer, &len) == 0;
+	char byte;
+	ssize_t rc = recv(fd, &byte, 1, MSG_PEEK);
+	int err = rc >= 0 ? 0 : errno;
 
-	note_slow("getpeername", start);
-	return connected;
+	note_slow("recv", start);
+	return (err == EAGAIN || err == EWOULDBLOCK) ? 0 : err;
 }
 
 /* connect() with stall logging. Returns 0 or an errno value. */
@@ -236,10 +246,14 @@ static int try_connect(int fd, const struct sockaddr_in *addr)
 /*
  * Non-blocking connect bounded by timeout_ms. Returns 0 or an errno value.
  *
- * On a New 3DS, SO_ERROR still read EINPROGRESS after the connection was up
- * and poll only returned at its timeout, so neither decides the outcome.
- * Completion is getpeername() succeeding (or connect() returning EISCONN);
- * failure is connect() returning anything other than "still connecting".
+ * On a New 3DS, SO_ERROR still read EINPROGRESS after the connection was up,
+ * poll only returned at its timeout, and getpeername() succeeded on a socket
+ * the host had refused, so none of them decides the outcome. After each
+ * poll slice:
+ *   1. connect() again: EISCONN means connected, EALREADY/EINPROGRESS means
+ *      pending, anything else is the failure.
+ *   2. If still pending but poll reported POLLOUT, peek with recv(): that
+ *      separates connected, still connecting and failed.
  * wait, if set, is called after every slice and can cancel (ECANCELED).
  */
 static int connect_bounded(int fd, const struct sockaddr_in *addr, u32 timeout_ms, net_wait_fn wait,
@@ -278,26 +292,34 @@ static int connect_bounded(int fd, const struct sockaddr_in *addr, u32 timeout_m
 		trace->polls++;
 		trace->revents = pfd.revents;
 
-		if (is_connected(fd)) {
-			result = 0;
-			break;
-		}
-
 		result = try_connect(fd, addr);
 		trace->recheck = result;
 		if (result == 0 || result == EISCONN) {
+			trace->by = "connect";
 			result = 0;
 			break;
 		}
 		if (result != EALREADY && result != EINPROGRESS) {
+			trace->by = "connect";
 			break;
 		}
 
+		if (pfd.revents & POLLOUT) {
+			result = peek_state(fd);
+			trace->peek = result;
+			if (result != ENOTCONN) {
+				trace->by = "peek";
+				break;
+			}
+		}
+
 		if (diag_now_ms() >= deadline) {
+			trace->by = "deadline";
 			result = ETIMEDOUT;
 			break;
 		}
 		if (wait != NULL && !wait(since(begin), timeout_ms)) {
+			trace->by = "cancel";
 			result = ECANCELED;
 			break;
 		}
@@ -320,8 +342,8 @@ bool net_tcp_probe(const char *host, u16 port, u32 timeout_ms, bool blocking, ne
 	u64 total_start = diag_now_ms();
 	u64 start;
 	struct sockaddr_in addr;
-	connect_trace trace = { 0, 0, 0, 0 };
-	char raw[64];
+	connect_trace trace = { 0, 0, 0, 0, 0, "first connect" };
+	char raw[96];
 	int fd;
 	int err;
 
@@ -349,8 +371,8 @@ bool net_tcp_probe(const char *host, u16 port, u32 timeout_ms, bool blocking, ne
 	if (blocking) {
 		snprintf(raw, sizeof(raw), "blocking");
 	} else {
-		snprintf(raw, sizeof(raw), "polls %d rev 0x%02x recheck %d so_error %d", trace.polls, trace.revents,
-			trace.recheck, trace.so_error);
+		snprintf(raw, sizeof(raw), "by %s, polls %d rev 0x%02x recheck %d peek %d so_error %d", trace.by,
+			trace.polls, trace.revents, trace.recheck, trace.peek, trace.so_error);
 	}
 	if (err != 0) {
 		out->ok = false;
