@@ -26,9 +26,9 @@ A plain `make` still builds `3ds-rdp.3dsx` without FreeRDP; the **SELECT** probe
 
 | Measure | Value |
 | --- | --- |
-| `3ds-rdp.3dsx` | **3,378,840 bytes** (3.2 MiB); a plain `make` without FreeRDP is 218,944 bytes |
-| `3ds-rdp.elf` text / data / bss | 3,231,300 / 25,964 / 101,060 bytes |
-| FreeRDP + WinPR code and data retained | 967,744 bytes, without string literals |
+| `3ds-rdp.3dsx` | **3,378,824 bytes** (3.2 MiB); a plain `make` without FreeRDP is 218,944 bytes |
+| `3ds-rdp.elf` text / data / bss | 3,231,284 / 25,964 / 101,060 bytes |
+| FreeRDP + WinPR code and data retained | 967,728 bytes, without string literals |
 | `libcrypto.a` / `libssl.a` retained | 1,358,477 / 284,971 bytes |
 | String literals, all objects | 467,895 bytes (merged by `ld`, cannot be attributed) |
 | newlib, libctru, libsysbase, libgcc | 248,424 bytes |
@@ -64,7 +64,7 @@ Compared with the x86-64 reference (1,165,727 bytes of FreeRDP + WinPR), the ARM
 
 ## Port changes for FreeRDP
 
-FreeRDP needed three source patches and a few more C library pieces in the WinPR 3DS module. Every other file builds unchanged; the remaining compiler warnings are upstream deprecation notices.
+FreeRDP needed two source patches and a few more C library pieces in the WinPR 3DS module. Every other file builds unchanged; the remaining compiler warnings are upstream deprecation notices.
 
 ### Upstream deviations
 
@@ -72,7 +72,6 @@ FreeRDP needed three source patches and a few more C library pieces in the WinPR
 | --- | --- | --- | --- | --- |
 | 0001 | `libfreerdp/crypto/x509_utils.c` | `fp_len` is `unsigned int`, not `UINT32` | `X509_digest()` takes `unsigned int*`. On 32-bit ARM `UINT32` is `unsigned long`, and GCC 14+ makes the mismatch an error. | Upstreamable (bug on 32-bit) |
 | 0002 | `libfreerdp/utils/http.c` | Under `OPENSSL_NO_SOCK`, `freerdp_http_request()` fails with a log line instead of using `BIO_s_connect()` | A `no-sock` OpenSSL has no connect BIO, so the file does not compile with GCC 14+. The desktop reference build has the same latent problem and only links because `--gc-sections` drops the function. Only Azure AD uses it. | Upstreamable |
-| 0003 | `libfreerdp/common/settings.c`, `core/test/TestSettings.c` | `freerdp_settings_get_codecs_flags()` leaves out progressive, ClearCodec, alpha and AVC420/444 when `SupportGraphicsPipeline` is off; the upstream test covers the new case | Only RDPGFX uses those codecs, but `rdp_client_connect()` created them on every connection: about 5.5 MB of buffers (progressive 3.6 MB, ClearCodec 1.9 MB) that a client without the graphics pipeline never touches. Found in hardware run 2. | Upstreamable (the function has a `TODO: check other codecs flags`) |
 
 ### C library additions (`ports/winpr/n3ds/`)
 
@@ -239,7 +238,7 @@ Heap checkpoints, the same on both hosts:
 | after disconnect | 8,326K | decoders freed |
 | after context free | 1,289K | |
 
-On Linux, with aligned allocations counted, the decoder step is 12.5 MB at 800 × 480: progressive 3.6 MB, ClearCodec 1.9 MB and planar 6.75 MB (four buffers sized for the desktop). Progressive and ClearCodec are graphics-pipeline codecs that this client never uses, so **patch 0003** stops creating them when the pipeline is off. On Linux that takes the step from 12.5 MB to 7.0 MB, and the connection still reaches `nla`. On the 3DS it should take the peak from about 19 MB to about 13.5 MB; the next run will show the real figure. Planar is used for 32 bpp classic bitmaps. At 16 bpp the host should send interleaved RLE, so T07 can check whether planar is needed at all.
+On Linux, with aligned allocations counted, the decoder step is 12.5 MB at 800 × 480: progressive 3.6 MB, ClearCodec 1.9 MB and planar 6.75 MB (four buffers sized for the desktop). Progressive and ClearCodec are graphics-pipeline codecs that this client never uses. A small patch to `freerdp_settings_get_codecs_flags()` that skips them while the pipeline is off took the Linux step from 12.5 MB to 7.0 MB, and the connection still reached `nla`. On the 3DS that would take the peak from about 19 MB to about 13.5 MB. It is **deferred** to a later memory pass, so the hardware-tested build stays the one in this change. Planar is used for 32 bpp classic bitmaps. At 16 bpp the host should send interleaved RLE, so T07 can check whether planar is needed at all.
 
 Windows took 123 ms for X.224 against GNOME's 36 ms, and both TLS handshakes took about 0.5 s on the ARM11 (RSA-2048 server keys).
 
@@ -247,7 +246,7 @@ Windows took 123 ms for X.224 against GNOME's 36 ms, and both TLS handshakes too
 
 ## Open items
 
-- **Heap with patch 0003** on the 3DS (expected peak about 13.5 MB). Planar (about 6.7 MB at 800 × 480) and the bulk compression contexts (6.9 MB) are the next candidates, for T07 and the Old 3DS budget.
+- **Memory pass (deferred):** skip the graphics-pipeline decoders when the pipeline is off (about 5.5 MB, see run 3), then planar (about 6.7 MB at 800 × 480) and the bulk compression contexts (6.9 MB). This matters for T07 and the Old 3DS budget.
 - **Thread stack use.** 256 KiB is a guess with margin. Measure it, for example by filling the stack with a pattern.
 - **SOC calls from two threads.** The main thread makes no socket calls while the probe runs, so this is still unmeasured ([T04 limitations](winpr-3ds.md#limitations-and-missing-apis)).
 - **CA bundle.** None is shipped, so trusted certificates also reach the prompt. Decide in T13.
