@@ -13,6 +13,7 @@
 #include <netinet/tcp.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -618,6 +619,15 @@ bool rdp_start(const rdp_target *target)
 	s_status.running = true;
 
 	setup_wlog();
+
+	/*
+	 * freerdp_settings_new() refuses to create a client context without a
+	 * home directory, and the 3DS has no HOME (T04: "HOME unset"). Point it
+	 * at the app's directory; ConfigPath is still set explicitly below.
+	 */
+	if (getenv("HOME") == NULL && setenv("HOME", RDP_CONFIG_PATH, 0) != 0) {
+		return fail_setup("could not set HOME");
+	}
 
 	if (s_decision_event == NULL) {
 		s_decision_event = CreateEventA(NULL, TRUE, FALSE, NULL);

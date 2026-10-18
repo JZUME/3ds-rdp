@@ -26,8 +26,8 @@ A plain `make` still builds `3ds-rdp.3dsx` without FreeRDP; the **SELECT** probe
 
 | Measure | Value |
 | --- | --- |
-| `3ds-rdp.3dsx` | **3,378,380 bytes** (3.2 MiB); a plain `make` without FreeRDP is 218,944 bytes |
-| `3ds-rdp.elf` text / data / bss | 3,230,844 / 25,964 / 101,060 bytes |
+| `3ds-rdp.3dsx` | **3,378,468 bytes** (3.2 MiB); a plain `make` without FreeRDP is 218,944 bytes |
+| `3ds-rdp.elf` text / data / bss | 3,230,932 / 25,964 / 101,060 bytes |
 | FreeRDP + WinPR code and data retained | 967,728 bytes, without string literals |
 | `libcrypto.a` / `libssl.a` retained | 1,358,477 / 284,971 bytes |
 | String literals, all objects | 467,747 bytes (merged by `ld`, cannot be attributed) |
@@ -188,7 +188,13 @@ The logs contain no credentials: T05 never asks for any. `rdp-wlog.log` holds Fr
 
 ## Hardware results
 
-**Not run yet.** To record per console and host:
+**Run 1** (New 3DS, 18 October 2026, the PR's CI build, `.3dsx` 3,379,276 bytes): every probe failed in `setup` with "freerdp_client_context_new failed", about 60–170 ms after **SELECT**, three times in a row, before any network traffic. `rdp-wlog.log` had one line per attempt: `GetKnownPath: Path KNOWN_PATH_HOME is nullptr`.
+
+- **Cause:** `freerdp_settings_new()` (`libfreerdp/core/settings.c`) refuses to create a client context when WinPR cannot resolve a home directory: it stores `HomePath` and derives the default `ConfigPath` from it, before the client can set either. The 3DS has no `HOME` (the T04 test logged "HOME unset"). The desktop check always had one, so it did not show this. Unsetting `HOME` on Linux reproduces the failure exactly.
+- **Fix:** `rdp_start()` sets `HOME` to `/3ds/3ds-rdp` when it is unset, before creating the context. `ConfigPath` is still set explicitly. On Linux with `HOME` and `XDG_CONFIG_HOME` unset, accept, reject and abort-at-prompt now behave as in the loopback table.
+- **Good news from the run:** WinPR's WLog file appender, the probe UI, the summary and the cleanup all worked. Heap was 1,043K → 1,046K after the first context attempt and stayed at 1,046K across the next two, so failed setups do not leak.
+
+**Run 2: open** (needs a build with the fix). To record per console and host:
 
 | Item | Result |
 | --- | --- |
@@ -196,7 +202,7 @@ The logs contain no credentials: T05 never asks for any. `rdp-wlog.log` holds Fr
 | Furthest stage and error | open |
 | Time per stage (`tcp`, `x224`, `tls`) | open |
 | Heap start / sampled peak / end / after free; arena | open |
-| `.3dsx` size | 3,378,380 bytes (build figure above) |
+| `.3dsx` size | 3,378,468 bytes (build figure above) |
 | Certificate prompt: fingerprint and flags shown correctly | open |
 | Abort during `x224`/`tls` | open |
 | Heap after repeated probes | open |
