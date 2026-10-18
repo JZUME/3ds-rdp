@@ -1,0 +1,37 @@
+diff --git a/libfreerdp/utils/http.c b/libfreerdp/utils/http.c
+index 4755c88..738c68d 100644
+--- a/libfreerdp/utils/http.c
++++ b/libfreerdp/utils/http.c
+@@ -30,6 +30,7 @@
+ #include <freerdp/log.h>
+ #define TAG FREERDP_TAG("utils.http")
+ 
++#if !defined(OPENSSL_NO_SOCK)
+ static const char get_header_fmt[] = "GET %s HTTP/1.1\r\n"
+                                      "Host: %s\r\n"
+                                      "\r\n";
+@@ -324,6 +325,24 @@ out:
+ 	SSL_CTX_free(ssl_ctx);
+ 	return ret;
+ }
++#else
++/* BIO_s_connect() needs OpenSSL's socket layer, which a no-sock build lacks. */
++BOOL freerdp_http_request(const char* url, const char* body, long* status_code, BYTE** response,
++                          size_t* response_length)
++{
++	WINPR_UNUSED(url);
++	WINPR_UNUSED(body);
++	WINPR_ASSERT(status_code);
++	WINPR_ASSERT(response);
++	WINPR_ASSERT(response_length);
++
++	*status_code = 0;
++	*response = nullptr;
++	*response_length = 0;
++	WLog_ERR(TAG, "HTTP requests are not available: OpenSSL was built with no-sock");
++	return FALSE;
++}
++#endif
+ 
+ const char* freerdp_http_status_string(long status)
+ {

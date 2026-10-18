@@ -17,4 +17,9 @@ void net_harness_draw(void);
 /* Handle one frame of input and run at most one probe. */
 void net_harness_update(u32 keys_down, u32 keys_held);
 
+/* The configured target, shared with the RDP probe (T05). */
+const char *net_harness_host(void);
+u16 net_harness_port(void);
+u32 net_harness_timeout_ms(void);
+
 #endif

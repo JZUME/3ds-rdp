@@ -1,4 +1,4 @@
-name: WinPR 3DS cross-build
+name: 3DS FreeRDP cross-build
 
 on:
   push:
@@ -8,10 +8,10 @@ on:
       - scripts/freerdp-*
       - scripts/winpr-3ds-build.sh
       - tests/winpr-3ds/**
-      - source/platform/**
-      - source/diag/**
+      - source/**
       - include/**
-      - .github/workflows/winpr-3ds.yml
+      - Makefile
+      - .github/workflows/freerdp-3ds.yml
   pull_request:
     paths:
       - cmake/**
@@ -19,14 +19,14 @@ on:
       - scripts/freerdp-*
       - scripts/winpr-3ds-build.sh
       - tests/winpr-3ds/**
-      - source/platform/**
-      - source/diag/**
+      - source/**
       - include/**
-      - .github/workflows/winpr-3ds.yml
+      - Makefile
+      - .github/workflows/freerdp-3ds.yml
   workflow_dispatch:
 
 jobs:
-  winpr-3ds:
+  freerdp-3ds:
     runs-on: ubuntu-latest
     container: devkitpro/devkitarm
     steps:
@@ -36,18 +36,20 @@ jobs:
       - name: Record toolchain
         run: ./scripts/print-toolchain.sh
 
-      - name: Cross-build OpenSSL and WinPR, link the test .3dsx
+      - name: Cross-build OpenSSL, WinPR and FreeRDP, link the WinPR test and the app
         # bash for pipefail, so tee does not hide a failed build
         shell: bash
-        run: ./scripts/winpr-3ds-build.sh | tee winpr-3ds-report.txt
+        run: ./scripts/freerdp-3ds-build.sh | tee freerdp-3ds-report.txt
 
-      - name: Upload test binary and report
+      - name: Upload binaries and report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: winpr-3ds
+          name: freerdp-3ds
           path: |
-            winpr-3ds-report.txt
+            freerdp-3ds-report.txt
+            3ds-rdp.3dsx
+            build/3ds-rdp.map
             tests/winpr-3ds/winpr-test.3dsx
             tests/winpr-3ds/winpr-test.map
             .freerdp/3ds/build/*.log

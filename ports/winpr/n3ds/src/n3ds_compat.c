@@ -20,7 +20,10 @@
 #include <fcntl.h>
 #include <malloc.h>
 #include <netdb.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <sys/stat.h>
+#include <sys/termios.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -83,6 +86,69 @@ int flock(int fd, int operation)
 {
 	(void)fd;
 	(void)operation;
+	return 0;
+}
+
+/* FreeRDP's terminal passphrase prompt (compat <sys/termios.h>). There is no terminal. */
+int tcgetattr(int fd, struct termios* termios_p)
+{
+	(void)fd;
+	(void)termios_p;
+	errno = ENOTTY;
+	return -1;
+}
+
+int tcsetattr(int fd, int optional_actions, const struct termios* termios_p)
+{
+	(void)fd;
+	(void)optional_actions;
+	(void)termios_p;
+	errno = ENOTTY;
+	return -1;
+}
+
+void cfmakeraw(struct termios* termios_p)
+{
+	termios_p->c_lflag &= ~(tcflag_t)(ECHO | ECHONL | ICANON | ISIG);
+}
+
+/*
+ * FreeRDP's askpass and terminal password prompts (libfreerdp/utils/
+ * passphrase.c). There are no processes and no controlling terminal; the
+ * client never uses these prompts.
+ */
+FILE* popen(const char* command, const char* type)
+{
+	(void)command;
+	(void)type;
+	errno = ENOSYS;
+	return NULL;
+}
+
+int pclose(FILE* stream)
+{
+	(void)stream;
+	errno = ECHILD;
+	return -1;
+}
+
+/* An empty name: opening it fails, so the prompt gives up. */
+char* ctermid(char* s)
+{
+	static char none[1];
+
+	if (s)
+	{
+		s[0] = '\0';
+		return s;
+	}
+	return none;
+}
+
+/* FreeRDP's certificate store sets 077 around file creation. FAT on sdmc has no modes. */
+mode_t umask(mode_t mask)
+{
+	(void)mask;
 	return 0;
 }
 

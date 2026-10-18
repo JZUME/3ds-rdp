@@ -1,15 +1,26 @@
+#include <stdio.h>
+#include <sys/stat.h>
+
 #include "app_version.h"
 #include "diag/diag.h"
 #include "diag/net_harness.h"
 #include "graphics/status.h"
 #include "platform/net.h"
 #include "platform/platform.h"
+#include "rdp/rdp.h"
+
+/* The Homebrew Launcher passes the .3dsx path; its size goes in the T05 record. */
+static void log_binary(int argc, char **argv)
+{
+	struct stat st;
+
+	if (argc > 0 && argv[0] != NULL && stat(argv[0], &st) == 0) {
+		diag_logf("binary %s %ld bytes", argv[0], (long)st.st_size);
+	}
+}
 
 int main(int argc, char **argv)
 {
-	(void)argc;
-	(void)argv;
-
 	if (!platform_init()) {
 		return 1;
 	}
@@ -18,22 +29,36 @@ int main(int argc, char **argv)
 	if (!diag_init()) {
 		diag_logf("SD log unavailable; screen only");
 	}
+	log_binary(argc, argv);
 	net_init();
 	net_harness_init();
 	net_harness_draw();
 
 	while (platform_running()) {
-		platform_begin_frame();
+		u32 down;
 
-		if (platform_keys_down() & KEY_START) {
+		platform_begin_frame();
+		down = platform_keys_down();
+
+		if (down & KEY_START) {
 			break;
 		}
 
-		net_harness_update(platform_keys_down(), platform_keys_held());
+		if (rdp_probe_active()) {
+			if (!rdp_probe_update(down)) {
+				net_harness_draw();
+			}
+		} else if (down & KEY_SELECT) {
+			rdp_probe_start(net_harness_host(), net_harness_port(), net_harness_timeout_ms());
+		} else {
+			net_harness_update(down, platform_keys_held());
+		}
 
+		diag_pump();
 		platform_end_frame();
 	}
 
+	rdp_probe_shutdown();
 	net_exit();
 	diag_exit();
 	platform_exit();

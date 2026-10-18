@@ -12,9 +12,44 @@
 /* Rotate to diag.log.1 once the log passes this size so the SD file stays bounded. */
 #define DIAG_LOG_MAX_BYTES (256 * 1024)
 
+/*
+ * Lines logged from other threads (FreeRDP's connection thread) wait here
+ * until the main thread calls diag_pump(): the console is not thread-safe,
+ * and consoleSelect() is global, so only the main thread may print.
+ */
+#define DIAG_QUEUE_LINES 32
+#define DIAG_SCREEN_MAX 192
+
 static FILE *s_log;
 static u64 s_start_ms;
 static u32 s_heap_peak;
+static LightLock s_lock;
+static bool s_lock_ready;
+static char s_queue[DIAG_QUEUE_LINES][DIAG_SCREEN_MAX];
+static u32 s_queue_head;
+static u32 s_queue_count;
+static u32 s_queue_dropped;
+
+/* First used on the main thread, before any other thread exists. */
+static void diag_lock(void)
+{
+	if (!s_lock_ready) {
+		LightLock_Init(&s_lock);
+		s_lock_ready = true;
+	}
+	LightLock_Lock(&s_lock);
+}
+
+static void diag_unlock(void)
+{
+	LightLock_Unlock(&s_lock);
+}
+
+/* libctru returns NULL for the main thread, which it did not create. */
+static bool on_main_thread(void)
+{
+	return threadGetCurrent() == NULL;
+}
 
 u64 diag_now_ms(void)
 {
@@ -91,17 +126,50 @@ void diag_exit(void)
 	s_log = NULL;
 }
 
-static void write_line(const char *screen, const char *file)
+static void print_line(const char *screen)
 {
 	platform_select_bottom();
 	printf("%s\n", screen);
 	platform_flush_screen();
+}
+
+static void write_line(const char *screen, const char *file)
+{
+	diag_lock();
+	if (on_main_thread()) {
+		print_line(screen);
+	} else if (s_queue_count < DIAG_QUEUE_LINES) {
+		u32 slot = (s_queue_head + s_queue_count) % DIAG_QUEUE_LINES;
+		snprintf(s_queue[slot], DIAG_SCREEN_MAX, "%s", screen);
+		s_queue_count++;
+	} else {
+		/* The file still gets every line; only the screen copy is dropped. */
+		s_queue_dropped++;
+	}
 
 	if (s_log != NULL) {
 		fprintf(s_log, "[%8lu] %s\n", (unsigned long)(diag_now_ms() - s_start_ms), file);
 		/* Flush every line so a crash or power-off still leaves the log behind. */
 		fflush(s_log);
 	}
+	diag_unlock();
+}
+
+void diag_pump(void)
+{
+	diag_lock();
+	while (s_queue_count > 0) {
+		print_line(s_queue[s_queue_head]);
+		s_queue_head = (s_queue_head + 1) % DIAG_QUEUE_LINES;
+		s_queue_count--;
+	}
+	if (s_queue_dropped > 0) {
+		char note[48];
+		snprintf(note, sizeof(note), "(%lu lines only in the log)", (unsigned long)s_queue_dropped);
+		print_line(note);
+		s_queue_dropped = 0;
+	}
+	diag_unlock();
 }
 
 void diag_logf(const char *fmt, ...)

@@ -8,6 +8,10 @@
  * Stage-based diagnostics. Lines go to the bottom screen and are appended to
  * DIAG_LOG_PATH so they can be read off the SD card after a test.
  *
+ * Safe to call from any thread. Lines from threads other than the main one
+ * are written to the file at once but reach the screen only when the main
+ * thread calls diag_pump().
+ *
  * Never pass credentials, passwords, hashes or session secrets to these
  * functions. Log hosts, ports, stages, timings and error codes only.
  */
@@ -34,5 +38,8 @@ void diag_mem_sample(diag_mem *out);
 void diag_logf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void diag_stage(const char *stage, bool ok, u32 elapsed_ms, const char *fmt, ...)
 	__attribute__((format(printf, 4, 5)));
+
+/* Main thread only: print lines other threads have logged since the last call. */
+void diag_pump(void);
 
 #endif
