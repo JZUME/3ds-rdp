@@ -1,0 +1,112 @@
+diff --git a/winpr/libwinpr/CMakeLists.txt b/winpr/libwinpr/CMakeLists.txt
+index 1df61c5..82081c7 100644
+--- a/winpr/libwinpr/CMakeLists.txt
++++ b/winpr/libwinpr/CMakeLists.txt
+@@ -194,6 +194,11 @@ set(WINPR_CORE
+     thread
+ )
+ 
++# 3ds-rdp: Nintendo 3DS platform layer (events, poll, entropy)
++if(NINTENDO_3DS)
++  list(APPEND WINPR_CORE n3ds)
++endif()
++
+ foreach(DIR ${WINPR_CORE})
+   add_subdirectory(${DIR})
+   source_group("${DIR}" REGULAR_EXPRESSION "${DIR}/.*\\.[ch]")
+diff --git a/winpr/libwinpr/synch/event.c b/winpr/libwinpr/synch/event.c
+index fd659e9..e335fe5 100644
+--- a/winpr/libwinpr/synch/event.c
++++ b/winpr/libwinpr/synch/event.c
+@@ -47,6 +47,9 @@
+ 
+ #include "../log.h"
+ #include "event.h"
++#if defined(__3DS__)
++#include "../n3ds/n3ds.h"
++#endif
+ #define TAG WINPR_TAG("synch.event")
+ 
+ #if defined(WITH_DEBUG_EVENTS)
+@@ -95,7 +98,11 @@ static BOOL set_non_blocking_fd(int fd)
+ 
+ BOOL winpr_event_init(WINPR_EVENT_IMPL* event)
+ {
+-#ifdef WINPR_HAVE_SYS_EVENTFD_H
++#if defined(__3DS__)
++	event->fds[1] = -1;
++	event->fds[0] = winpr_n3ds_event_fd_create();
++	return event->fds[0] >= 0;
++#elif defined(WINPR_HAVE_SYS_EVENTFD_H)
+ 	event->fds[1] = -1;
+ 	event->fds[0] = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+ 
+@@ -141,13 +148,17 @@ out_error:
+ void winpr_event_init_from_fd(WINPR_EVENT_IMPL* event, int fd)
+ {
+ 	event->fds[0] = fd;
+-#ifndef WINPR_HAVE_SYS_EVENTFD_H
++	/* 3DS: fds[1] stays -1, so closing the event never closes the borrowed fd. */
++#if !defined(WINPR_HAVE_SYS_EVENTFD_H) && !defined(__3DS__)
+ 	event->fds[1] = fd;
+ #endif
+ }
+ 
+ BOOL winpr_event_set(WINPR_EVENT_IMPL* event)
+ {
++#if defined(__3DS__)
++	return winpr_n3ds_event_fd_set(event->fds[0]);
++#endif
+ 	SSIZE_T ret = 0;
+ 	do
+ 	{
+@@ -164,6 +175,9 @@ BOOL winpr_event_set(WINPR_EVENT_IMPL* event)
+ 
+ BOOL winpr_event_reset(WINPR_EVENT_IMPL* event)
+ {
++#if defined(__3DS__)
++	return winpr_n3ds_event_fd_reset(event->fds[0]);
++#endif
+ 	SSIZE_T ret = 0;
+ 	do
+ 	{
+diff --git a/winpr/libwinpr/synch/pollset.c b/winpr/libwinpr/synch/pollset.c
+index 3b9b685..403dc7f 100644
+--- a/winpr/libwinpr/synch/pollset.c
++++ b/winpr/libwinpr/synch/pollset.c
+@@ -11,6 +11,12 @@
+ #include <emscripten.h>
+ #endif
+ 
++#if defined(__3DS__)
++#include "../n3ds/n3ds.h"
++/* libctru's poll() only takes sockets; this also handles WinPR events. */
++#define poll winpr_n3ds_poll
++#endif
++
+ #define TAG WINPR_TAG("sync.pollset")
+ 
+ #ifdef WINPR_HAVE_POLL_H
+--- a/winpr/libwinpr/thread/thread.c
++++ b/winpr/libwinpr/thread/thread.c
+@@ -110,6 +110,9 @@
+ 
+ #include "../handle/handle.h"
+ #include "../log.h"
++#if defined(__3DS__)
++#include "../n3ds/n3ds.h"
++#endif
+ #define TAG WINPR_TAG("thread")
+ 
+ static WINPR_THREAD mainThread;
+@@ -555,6 +558,10 @@
+ 			cleanup_handle(thread);
+ 	}
+ 
++#if defined(__3DS__)
++	/* libctru runs no pthread key destructors at thread exit. */
++	winpr_n3ds_tls_thread_exit();
++#endif
+ 	return nullptr;
+ }
+ 

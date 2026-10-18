@@ -1,7 +1,7 @@
 # FreeRDP/WinPR build audit (T03)
 
-**Status:** Audit and native desktop reference build done; **no 3DS build exists.** Nothing here claims FreeRDP runs on a 3DS. The 3DS work starts in T04 (WinPR) and T05 (FreeRDP core and TLS).
-**Audit date:** 16 October 2026; updated 18 October 2026 with the T02 hardware socket findings
+**Status:** Audit and native desktop reference build done. The WinPR subset and OpenSSL now cross-build for the 3DS (T04, see [winpr-3ds.md](winpr-3ds.md)); the FreeRDP core does not yet. Nothing here claims FreeRDP runs on a 3DS.
+**Audit date:** 16 October 2026; updated 18 October 2026 with the T02 hardware socket findings, and again for T04 (corrected size figures, `ConfigPath`, T04 checklist)
 **Issue:** [T03](https://github.com/soup-bowl/3ds-rdp/issues/3)
 
 This document pins the upstream versions, records the smallest FreeRDP/WinPR configuration that still does TCP → TLS → CredSSP/NTLMv2 → RDP activation → classic graphics, and lists what has to change for devkitARM/libctru.
@@ -37,10 +37,13 @@ The configure step also builds `libfreerdp-client3`, so the profile is the one T
 | Targets built | `libwinpr3.a`, `libfreerdp3.a`, `libfreerdp-client3.a`, `sfreerdp` |
 | Dynamic dependencies | `libc.so.6` only. OpenSSL is static. There is no zlib, ICU, X11 or audio. |
 | `sfreerdp` text / data / bss | 4,076,352 / 503,592 / 76,984 bytes |
-| Retained FreeRDP + WinPR code and data | 1,528,370 bytes |
-| Retained `libcrypto.a` + `libssl.a` | 1,647,035 + 314,428 bytes |
+| Retained FreeRDP + WinPR code and data | 1,165,727 bytes, not counting string literals |
+| String literals, all objects | 1,010,622 bytes |
+| Retained `libcrypto.a` + `libssl.a` | 1,499,900 + 296,512 bytes, not counting string literals |
 
 These are x86-64 figures and only show proportions. The ARMv6K numbers have to be measured in T05. `text` shifts by a few hundred bytes with the work directory, because FreeRDP embeds source paths in its log macros. The FreeRDP/WinPR total does not change.
+
+**Correction (T04):** the first version of this audit reported 1,528,370 bytes for FreeRDP + WinPR. `ld` merges the string literals of every object (FreeRDP, WinPR, OpenSSL and libc) into the first such input section it sees, and the size report credited that whole pool to one object. `freerdp-size-report.py` now lists merged string literals on a line of their own and leaves them out of every total, and the figures in this document are from that version. The binary is unchanged.
 
 ## TLS/crypto backend
 
@@ -112,7 +115,7 @@ Some features cannot be turned off at build time and have to be disabled in `rdp
 | `FreeRDP_SupportGraphicsPipeline`, `FreeRDP_RemoteFxCodec`, `FreeRDP_NSCodec`, `FreeRDP_GfxH264` | `FALSE` | Advertise classic bitmap updates and orders only, as T07 requires. |
 | `FreeRDP_ColorDepth` | `16` | Matches the planned RGB565 surface. Confirm against hosts in T07. |
 | `FreeRDP_NlaSecurity` = `TRUE`; `FreeRDP_TlsSecurity`, `FreeRDP_RdpSecurity` = `FALSE` | — | No silent downgrade from NLA during the go/no-go experiments. |
-| `FreeRDP_ConfigPath` | an `sdmc:/` directory | The certificate store (`server/<host>_<port>.pem`) would otherwise be derived from `HOME`/XDG. |
+| `FreeRDP_ConfigPath` | `/3ds/3ds-rdp` (no `sdmc:` prefix) | The certificate store (`server/<host>_<port>.pem`) would otherwise be derived from `HOME`/XDG. WinPR's `PathMakePath` only accepts paths starting with `/`; libctru resolves those against sdmc ([T04](winpr-3ds.md#limitations-and-missing-apis)). |
 
 The 3DS client should implement its own `VerifyCertificateEx`/`VerifyChangedCertificateEx` callbacks (T05/T13) rather than use `/cert:tofu`. On a first connection, upstream TOFU logs a misleading "REMOTE HOST IDENTIFICATION HAS CHANGED" block before it accepts. This happens with system OpenSSL too, so it is not caused by the trimming.
 
@@ -134,38 +137,39 @@ FreeRDP needs no other third-party libraries in this profile.
 
 ## Retained modules
 
-Bytes retained after `--gc-sections` in the reference link (x86-64, `.text`/`.rodata`/`.data`/`.bss`), grouped by upstream directory. The **Needed** column says whether the target session needs the code.
+Bytes retained after `--gc-sections` in the reference link (x86-64, `.text`/`.rodata`/`.data`/`.bss`, without merged string literals), grouped by upstream directory. The **Needed** column says whether the target session needs the code.
 
 | Upstream directory | Bytes | Needed | Contents |
 | --- | ---: | --- | --- |
-| `libfreerdp/core` | 480,572 | yes | Nego, NLA/CredSSP, MCS/GCC, licensing, capabilities, activation, fast-path, orders, update, input, settings, transport, TCP |
-| `winpr/libwinpr/nt` | 198,386 | trim | Almost all of it is the `NTSTATUS` string table (`ntstatus.c`). |
-| `libfreerdp/core/gateway` | 128,742 | **no** | RD Gateway: TSG, RPC, RTS, HTTP, WebSocket. `transport.c` references it unconditionally. |
-| `client/common` | 95,442 | partly | `client.c` is needed. Most of `cmdline.c` (68.6 KB) is the argument parser and its tables, and `file.c` is the `.rdp` parser. `sfreerdp` uses both. `client.c` always calls `freerdp_client_load_addins` in `cmdline.c`, so part of that file stays linked anyway. |
-| `libfreerdp/common` | 89,035 | yes | Settings getters, setters and string tables |
-| `libfreerdp/codec` | 83,474 | partly | Planar, interleaved, bitmap, color, bulk/MPPC/NCRUSH/XCRUSH are needed. RFX, NSC, progressive, clear and the H.264 stubs are compiled unconditionally. |
-| `libfreerdp/locale` | 51,098 | trim | Keyboard layout tables (`keyboard_layout.c`, 38 KB) |
-| `libfreerdp/crypto` | 48,185 | yes | TLS, X.509, certificate store, private keys |
-| `winpr/libwinpr/timezone` | 46,433 | trim | Compiled Windows ↔ IANA timezone tables |
-| `libfreerdp/gdi` | 35,269 | yes | Software GDI surface, bitmap and order painting |
-| `winpr/libwinpr/sspi/NTLM` | 32,685 | yes | NTLMv2 |
-| `libfreerdp/primitives` | 27,087 | partly | Colour conversion and copy are needed. `prim_YUV.c` (17.9 KB) is only used by H.264/AVC. |
-| `winpr/libwinpr/utils` (+ `wlog`, `collections`, `asn1`) | 61,577 | yes | Streams, logging, hash tables, ASN.1 (CredSSP TSRequest) |
-| `libfreerdp/cache` | 19,650 | yes | Bitmap, glyph, brush, pointer and offscreen caches for classic orders |
-| `libfreerdp/utils` | 15,979 | partly | Ring buffer, signal handling, string helpers |
-| `winpr/libwinpr/sspi`, `sspi/Negotiate`, `sspi/CredSSP` | 31,596 | yes | SSPI dispatch, SPNEGO, CredSSP |
-| `winpr/libwinpr/crt` | 14,626 | yes | String, Unicode (built-in) and allocation helpers |
-| `winpr/libwinpr/synch`, `thread`, `pool` | 16,666 | yes | Events, waits, mutexes, critical sections, threads. **3DS port focus**, see below. |
-| `winpr/libwinpr/file`, `path`, `registry`, `environment` | 16,770 | partly | Certificate store and config paths. The `.reg` registry reader is not needed. |
-| `winpr/libwinpr/crypto` | 8,028 | yes | Hash, HMAC and cipher wrappers, internal MD4/RC4 |
-| `winpr/libwinpr/sspi/Schannel` | 6,821 | **no** | Schannel SSP over OpenSSL |
-| `winpr/libwinpr/comm` | 6,417 | **no** | Serial ports (termios) |
-| `winpr/libwinpr/sspi/Kerberos` | 1,135 | **no** | Stub only, because Kerberos is off |
-| Everything else in WinPR (`ncrypt`, `sysinfo`, `winsock`, `wtsapi`, `pipe`, `rpc`, `library`, `handle`, `io`, `error`, `interlocked`, `json`) | 11,035 | mixed | Small. `pipe`, `library`, `wtsapi` and `json` are not needed. |
-| `libfreerdp/codec/sse`, `codec/neon` | 1,662 | **no** | Dispatch stubs with `WITH_SIMD=OFF` |
-| **FreeRDP + WinPR total** | **1,528,370** | | |
+| `libfreerdp/core` | 391,822 | yes | Nego, NLA/CredSSP, MCS/GCC, licensing, capabilities, activation, fast-path, orders, update, input, settings, transport, TCP |
+| `winpr/libwinpr/nt` | 72,264 | trim | Almost all of it is the `NTSTATUS` name table (`ntstatus.c`), plus its strings in the merged pool. |
+| `libfreerdp/core/gateway` | 108,286 | **no** | RD Gateway: TSG, RPC, RTS, HTTP, WebSocket. `transport.c` references it unconditionally. |
+| `client/common` | 74,023 | partly | `client.c` is needed. Most of `cmdline.c` (51.4 KB) is the argument parser and its tables, and `file.c` is the `.rdp` parser. `sfreerdp` uses both. `client.c` always calls `freerdp_client_load_addins` in `cmdline.c`, so part of that file stays linked anyway. |
+| `libfreerdp/common` | 71,664 | yes | Settings getters, setters and string tables |
+| `libfreerdp/codec` | 78,309 | partly | Planar, interleaved, bitmap, color, bulk/MPPC/NCRUSH/XCRUSH are needed. RFX, NSC, progressive, clear and the H.264 stubs are compiled unconditionally. |
+| `libfreerdp/locale` | 31,513 | trim | Keyboard layout tables (`keyboard_layout.c`, 20.9 KB) |
+| `libfreerdp/crypto` | 41,102 | yes | TLS, X.509, certificate store, private keys |
+| `winpr/libwinpr/timezone` | 21,923 | trim | Compiled Windows ↔ IANA timezone tables |
+| `libfreerdp/gdi` | 29,898 | yes | Software GDI surface, bitmap and order painting |
+| `winpr/libwinpr/sspi/NTLM` | 29,520 | yes | NTLMv2 |
+| `libfreerdp/primitives` | 26,795 | partly | Colour conversion and copy are needed. `prim_YUV.c` (17.9 KB) is only used by H.264/AVC. |
+| `winpr/libwinpr/utils` (+ `wlog`, `collections`, `asn1`) | 57,175 | yes | Streams, logging, hash tables, ASN.1 (CredSSP TSRequest) |
+| `libfreerdp/cache` | 17,549 | yes | Bitmap, glyph, brush, pointer and offscreen caches for classic orders |
+| `libfreerdp/utils` | 13,735 | partly | Ring buffer, signal handling, string helpers |
+| `winpr/libwinpr/sspi`, `sspi/Negotiate`, `sspi/CredSSP` | 27,147 | yes | SSPI dispatch, SPNEGO, CredSSP |
+| `winpr/libwinpr/crt` | 14,298 | yes | String, Unicode (built-in) and allocation helpers |
+| `winpr/libwinpr/synch`, `thread`, `pool` | 14,504 | yes | Events, waits, mutexes, critical sections, threads. **3DS port focus**, see below. |
+| `winpr/libwinpr/file`, `path`, `registry`, `environment` | 15,019 | partly | Certificate store and config paths. The `.reg` registry reader is not needed. |
+| `winpr/libwinpr/crypto` | 6,918 | yes | Hash, HMAC and cipher wrappers, internal MD4/RC4 |
+| `winpr/libwinpr/sspi/Schannel` | 5,977 | **no** | Schannel SSP over OpenSSL |
+| `winpr/libwinpr/comm` | 4,559 | **no** | Serial ports (termios) |
+| `winpr/libwinpr/sspi/Kerberos` | 1,100 | **no** | Stub only, because Kerberos is off |
+| Everything else in WinPR (`ncrypt`, `sysinfo`, `winsock`, `wtsapi`, `pipe`, `rpc`, `library`, `handle`, `io`, `error`, `interlocked`, `json`) | 9,407 | mixed | Small. `pipe`, `library`, `wtsapi` and `json` are not needed. |
+| `libfreerdp/codec/sse`, `codec/neon` | 1,220 | **no** | Dispatch stubs with `WITH_SIMD=OFF` |
+| **FreeRDP + WinPR total** | **1,165,727** | | |
+| String literals, all objects (not attributable) | 1,010,622 | | Merged by `ld` across FreeRDP, WinPR, OpenSSL and libc |
 
-None of the lines marked **no** or **trim** can be turned off with a CMake switch in 3.32.2. Removing them means narrow upstream patches or link-time stubs, which belong in T05's deviation list. On the 3DS, they would only be worth roughly 400–500 KB. A 3DS client that never calls the command-line or `.rdp` parsers should lose most of `cmdline.c` and `file.c` under `--gc-sections` with no patching. Measure this in T05.
+None of the lines marked **no** or **trim** can be turned off with a CMake switch in 3.32.2. Removing them means narrow upstream patches or link-time stubs, which belong in T05's deviation list. They add up to roughly 250 KB of x86-64 code and data, plus their share of the string pool. A 3DS client that never calls the command-line or `.rdp` parsers should lose most of `cmdline.c` and `file.c` under `--gc-sections` with no patching. Measure this in T05.
 
 ## Required WinPR primitives (T04 scope)
 
@@ -242,20 +246,25 @@ These were found by collecting every system header that the retained objects inc
 | Socket options (keepalive, `TCP_NODELAY`, `SO_RCVBUF`) | `core/tcp.c` | SOC supports a limited set | Check which failures are only warnings and which abort the connection. |
 | CMake platform detection | Top-level and `winpr/CMakeLists.txt` | devkitPro's `3DS.cmake` sets `CMAKE_SYSTEM_NAME=Nintendo3DS`, does not set `UNIX`, and uses static-library `try_compile` | `if(UNIX)` branches (such as the `poll.h` probe) are skipped. Record every `WINPR_HAVE_*` result and correct the wrong ones in a 3DS cache file. |
 
+**T04 outcome** (details in [winpr-3ds.md](winpr-3ds.md)): the wait/event item is handled by a platform module that makes events and pipes newlib fds on a private device and splits each wait between them and the SOC `poll()`. Semaphores needed no `sem_init` (WinPR builds them on `pipe()`, which the module provides). Thread ids needed only a 32-bit fix. `__thread` works in libctru threads, but pthread **keys** did not, which the module also fixes. `dlopen` and Unix sockets are covered by compat headers. The syslog, journald, `statvfs` and xattr paths are already skipped by WinPR's own probes, and `endian.h` caused no problem. Serial ports are not built. Entropy is wired through `getentropy()`.
+
 ## 3DS porting checklist
 
 ### T04: WinPR on 3DS
 
-- [ ] Install `3ds-dev` and record versions in [`toolchain.md`](toolchain.md). Add the devkitPro CMake toolchain (`/opt/devkitpro/cmake/3DS.cmake`).
-- [ ] Add a 3DS cache file that loads `cmake/freerdp-minimal.cmake` plus 3DS overrides (`WITH_SAMPLE=OFF`, `WITH_CLIENT=OFF`, and corrected `WINPR_HAVE_*` values).
-- [ ] Configure **WinPR alone first** (`cmake -S <freerdp>/winpr`, which has its own `project(WinPR)`), and record every probe result.
-- [ ] Treat [Required WinPR primitives](#required-winpr-primitives-t04-scope) as the scope list, and work through the [platform assumptions](#unsupported-platform-assumptions-3ds) table in order. Wait/event objects come first, then semaphores, thread ids, `dlopen` stubs, the syslog/journald/serial/statvfs guards and `endian.h`.
-- [ ] Keep every change as a narrow patch under a dedicated directory, plus a deviation list (file, reason, upstreamable or not). Prefer a separate 3DS platform layer to edits inside upstream files.
-- [ ] Build a small `.3dsx` test that exercises `CreateEvent`/`SetEvent`/`WaitForMultipleObjects` (with a socket and an event), `CreateThread`/join, mutexes, critical sections, semaphores, timers, `GetTickCount64`, `winpr_RAND`, file I/O on `sdmc:` and `WLog`. Run it repeatedly on hardware and watch for handle or memory growth. Include a wake-latency test: wait on a connected socket while the host sends data at known times, and log how long `WaitForMultipleObjects` takes to return. `scripts/tcp-endpoint.py` only accepts and closes, so it needs a send mode or a separate endpoint for this.
+Done except the hardware run; see [winpr-3ds.md](winpr-3ds.md).
+
+- [x] Install `3ds-dev` and record versions in [`toolchain.md`](toolchain.md). Add the devkitPro CMake toolchain (`/opt/devkitpro/cmake/3DS.cmake`). The `devkitpro/devkitarm` image used by CI matches the recorded versions.
+- [x] Add a 3DS cache file that loads `cmake/freerdp-minimal.cmake` plus 3DS overrides: [`cmake/winpr-3ds.cmake`](../cmake/winpr-3ds.cmake). Only `WINPR_HAVE_POLL_H` needed correcting; PIC and LTO are turned off.
+- [x] Configure **WinPR alone first**, and record every probe result. Standalone configure needed an upstream fix (patch 0001).
+- [x] Work through the [required primitives](#required-winpr-primitives-t04-scope) and the [platform assumptions](#unsupported-platform-assumptions-3ds). The build also found two problems the table did not predict: newlib's pthread keys and `getentropy()` depend on syscall hooks libctru does not provide, and both fail silently because the references are weak.
+- [x] Keep every change as a narrow patch under a dedicated directory, plus a deviation list: [`ports/winpr/`](../ports/winpr), [deviations](winpr-3ds.md#upstream-deviations).
+- [x] Build a small `.3dsx` test that exercises the primitives, repeats for growth and measures wake latency against a socket: [`tests/winpr-3ds`](../tests/winpr-3ds), with an echo mode in `scripts/tcp-endpoint.py`. Waitable timers are not implemented on the 3DS and are not tested; FreeRDP's client does not use them.
+- [ ] Run the test on hardware (New and Old 3DS), record the results and choose the default poll slice.
 
 ### T05: OpenSSL and the FreeRDP core
 
-- [ ] Cross-build OpenSSL 3.5.9 with `OPENSSL_CONFIG_OPTIONS` and a custom `Configurations/` target for `arm-none-eabi` (ARMv6K, hard float, `-mtp=soft`, `-D__3DS__`). Wire in the 3DS entropy source. Decide whether to keep pthreads or use `no-threads`, depending on how FreeRDP uses OpenSSL across threads.
+- [x] Cross-build OpenSSL 3.5.9 with `OPENSSL_CONFIG_OPTIONS` and a custom Configure target, and wire in the 3DS entropy source. Done in T04, because WinPR's crypto and `winpr_RAND()` need it: [`ports/openssl/3ds.conf`](../ports/openssl/3ds.conf), seeded through `getentropy()` from the PS service. pthreads are kept; the T04 platform module makes pthread keys work.
 - [ ] Configure FreeRDP with `WITH_CLIENT_COMMON=ON`, `WITH_CLIENT=OFF` and `WITH_SAMPLE=OFF`, and link `libfreerdp-client3`/`libfreerdp3`/`libwinpr3`/OpenSSL into the `.3dsx` with `-ffunction-sections -fdata-sections -Wl,--gc-sections`. Record `.3dsx` size and a size report using `READELF=arm-none-eabi-readelf`.
 - [ ] Write the client entry point (`RdpClientEntry`): apply the [runtime settings](#runtime-settings-the-3ds-client-must-set), implement explicit certificate callbacks with no global accept-all, use an RGB565 GDI surface, and skip the command-line parser.
 - [ ] Install a `rdpTransportIo.TCPConnect` callback built on the T02 connect code (`source/platform/net.c`), since FreeRDP's own connect trusts `SO_ERROR` and `poll` (see the [platform table](#unsupported-platform-assumptions-3ds)). Keep the T02 behaviour of reporting a closed port as a timeout, and say so in the error text.

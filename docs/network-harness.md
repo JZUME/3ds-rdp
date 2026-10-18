@@ -111,7 +111,7 @@ The run summary compares heap use before and after so leaks across repeated atte
 
 ## Test procedure
 
-Any machine on the LAN with a known open TCP port can be the controlled endpoint, e.g. an RDP host on 3389. Probe a port nothing listens on for the closed case. If you have Python on a PC, `scripts/tcp-endpoint.py` is a minimal endpoint that accepts, logs and closes each connection and reads nothing.
+Any machine on the LAN with a known open TCP port can be the controlled endpoint, e.g. an RDP host on 3389. Probe a port nothing listens on for the closed case. If you have Python on a PC, `scripts/tcp-endpoint.py` is a minimal endpoint that accepts, logs and closes each connection and reads nothing. Its `--echo` mode is for the T04 WinPR test ([winpr-3ds.md](winpr-3ds.md)), not for this harness.
 
 ```sh
 python3 scripts/tcp-endpoint.py --port 3390
