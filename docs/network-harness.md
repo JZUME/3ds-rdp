@@ -128,4 +128,10 @@ Record results here: model, firmware, each case above, the `soc` heap figure and
 - In blocking mode, the same host connected 14 out of 14 times in 5–45 ms (median about 7 ms), including a 10-attempt run. There was no heap growth.
 - Conclusion: the network and host were fine, and the non-blocking completion check was wrong. 0.0.4 stops trusting `SO_ERROR` and `poll` (see Stages).
 
-Still to do: non-blocking mode on 0.0.4 against an open port, a closed port and an unused address, plus a 100-attempt run.
+### 0.0.4, New 3DS, 2026-10-18
+
+- Non-blocking mode connected to 192.168.1.12:3389 11 out of 11 times (a single probe, then a 10-attempt run). Each connect took 21–23 ms with `[polls 1 rev 0x10 recheck 0 so_error 0]`, so `getpeername()` confirmed the connection after one slice. The extra ~15 ms compared with blocking mode is the 20 ms slice, since `poll` does not wake early.
+- Blocking mode, 10-attempt run against the same host: 10 out of 10 connected in 5–14 ms.
+- Heap was 1041K before and after both runs and 17K at exit. Nothing hung.
+
+Still to do on 0.0.4: a closed port and an unused address in non-blocking mode (both failure paths changed in this version), plus a 100-attempt run.
