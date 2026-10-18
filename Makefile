@@ -10,6 +10,19 @@ TOPDIR ?= $(CURDIR)
 include $(DEVKITARM)/3ds_rules
 
 #---------------------------------------------------------------------------------
+# FreeRDP backend (T05). A plain `make` builds source/rdp/rdp_stub.c instead.
+# scripts/freerdp-3ds-build.sh cross-builds FreeRDP, WinPR and OpenSSL and
+# passes FREERDP_PREFIX, WINPR_PREFIX, OPENSSL_PREFIX and COMPAT_INCLUDE.
+# Run `make clean` when switching between the two.
+#---------------------------------------------------------------------------------
+ifneq ($(strip $(FREERDP_PREFIX)),)
+include $(TOPDIR)/ports/freerdp/freerdp-3ds.mk
+RDP_EXCLUDE	:=	rdp_stub.c
+else
+RDP_EXCLUDE	:=	rdp_client.c rdp_probe.c
+endif
+
+#---------------------------------------------------------------------------------
 # TARGET is the name of the output
 # BUILD is the directory where object files & intermediate files will be placed
 # SOURCES is a list of directories containing source code
@@ -49,17 +62,18 @@ APP_AUTHOR		:=	soup-bowl
 ARCH	:=	-march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
 
 CFLAGS	:=	-g -Wall -Wextra -O2 -mword-relocations \
-			-ffunction-sections \
+			-ffunction-sections -fdata-sections \
 			$(ARCH)
 
-CFLAGS	+=	$(INCLUDE) -D__3DS__
+# FreeRDP's flags first: its compat headers must precede libctru's (they #include_next it).
+CFLAGS	+=	$(FREERDP_3DS_CFLAGS) $(INCLUDE) -D__3DS__
 
 CXXFLAGS	:= $(CFLAGS) -fno-rtti -fno-exceptions -std=gnu++11
 
 ASFLAGS	:=	-g $(ARCH)
-LDFLAGS	=	-specs=3dsx.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)
+LDFLAGS	=	-specs=3dsx.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map) $(FREERDP_3DS_LDFLAGS)
 
-LIBS	:= -lctru -lm
+LIBS	:= $(FREERDP_3DS_LIBS) -lctru -lm
 
 #---------------------------------------------------------------------------------
 # list of directories containing libraries, this must be the top level containing
@@ -83,7 +97,7 @@ export VPATH	:=	$(foreach dir,$(SOURCES),$(CURDIR)/$(dir)) \
 
 export DEPSDIR	:=	$(CURDIR)/$(BUILD)
 
-CFILES		:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.c)))
+CFILES		:=	$(filter-out $(RDP_EXCLUDE),$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.c))))
 CPPFILES	:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.cpp)))
 SFILES		:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.s)))
 PICAFILES	:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.v.pica)))

@@ -1,0 +1,22 @@
+diff --git a/libfreerdp/crypto/x509_utils.c b/libfreerdp/crypto/x509_utils.c
+index dea14b4..479179b 100644
+--- a/libfreerdp/crypto/x509_utils.c
++++ b/libfreerdp/crypto/x509_utils.c
+@@ -41,7 +41,7 @@
+ 
+ BYTE* x509_utils_get_hash(const X509* xcert, const char* hash, size_t* length)
+ {
+-	UINT32 fp_len = EVP_MAX_MD_SIZE;
++	unsigned int fp_len = EVP_MAX_MD_SIZE;
+ 	BYTE* fp = nullptr;
+ 	const EVP_MD* md = EVP_get_digestbyname(hash);
+ 	if (!md)
+@@ -60,7 +60,7 @@ BYTE* x509_utils_get_hash(const X509* xcert, const char* hash, size_t* length)
+ 	fp = calloc(fp_len + 1, sizeof(BYTE));
+ 	if (!fp)
+ 	{
+-		WLog_ERR(TAG, "could not allocate %" PRIu32 " bytes", fp_len);
++		WLog_ERR(TAG, "could not allocate %u bytes", fp_len);
+ 		return nullptr;
+ 	}
+ 

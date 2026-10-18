@@ -19,7 +19,7 @@ Run it in the devkitARM toolchain: the `devkitpro/devkitarm` image (as CI and th
 4. Configures **WinPR alone** (`winpr/` is its own CMake project) with devkitPro's `3DS.cmake` and [`cmake/winpr-3ds.cmake`](../cmake/winpr-3ds.cmake), which loads the T03 profile and adds the 3DS overrides. Builds and installs `libwinpr3.a` under `.freerdp/3ds/install/winpr`.
 5. Links `tests/winpr-3ds/winpr-test.3dsx`, checks that the [weakly referenced symbols](#linking-against-the-3ds-build) were forced in, and prints the configure results, library sizes and a `--gc-sections` size report.
 
-A clean run, including both clones, takes about 65 s on a 4-core container, most of it OpenSSL; OpenSSL is reused while its options and Configure target are unchanged. CI runs the same script in [`.github/workflows/winpr-3ds.yml`](../.github/workflows/winpr-3ds.yml) whenever the port, the profile, the scripts or the shared app code change, and uploads the `.3dsx`, the map file and the report.
+A clean run, including both clones, takes about 65 s on a 4-core container, most of it OpenSSL; OpenSSL is reused while its options and Configure target are unchanged. CI runs it as the first step of the T05 build ([`scripts/freerdp-3ds-build.sh`](../scripts/freerdp-3ds-build.sh), workflow [`.github/workflows/freerdp-3ds.yml`](../.github/workflows/freerdp-3ds.yml)) whenever the port, the profile, the scripts or the app code change, and uploads the test `.3dsx`, its map file and the report.
 
 ### Result (devkitARM r68, GCC 16.1.0, libctru 2.7.0)
 
@@ -89,6 +89,8 @@ newlib's `getentropy()` calls `_getentropy_r()`, which neither newlib nor libctr
 | `flock` | always succeeds | `CreateFile` share modes, `LockFile` |
 | `posix_memalign` | newlib `memalign` | OpenSSL `CRYPTO_aligned_alloc` |
 | `getuid`, `geteuid`, `getgid`, `getegid` | 0 | OpenSSL `OPENSSL_issetugid` |
+
+T05 added `sys/termios.h`, `net/if.h`, `sys/socket.h` (`SO_KEEPALIVE`), `IPV6_V6ONLY`, `popen`/`pclose`/`ctermid` and `umask` for FreeRDP; see [freerdp-3ds.md](freerdp-3ds.md#c-library-additions-portswinprn3ds).
 
 The compat headers must be found before libctru's include directory, which the toolchain adds with `-isystem`, so they are passed with `-I`. WinPR is also built with `-D__LINUX_ERRNO_EXTENSIONS__`, which makes newlib define `ESHUTDOWN`, `EUSERS` and the other errno names WinPR's winsock maps.
 

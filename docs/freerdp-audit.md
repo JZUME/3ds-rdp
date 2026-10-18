@@ -1,6 +1,6 @@
 # FreeRDP/WinPR build audit (T03)
 
-**Status:** Audit and native desktop reference build done. The WinPR subset and OpenSSL now cross-build for the 3DS (T04, see [winpr-3ds.md](winpr-3ds.md)); the FreeRDP core does not yet. Nothing here claims FreeRDP runs on a 3DS.
+**Status:** Audit and native desktop reference build done. The WinPR subset and OpenSSL cross-build for the 3DS (T04, see [winpr-3ds.md](winpr-3ds.md)), and the FreeRDP core now links into the app (T05, see [freerdp-3ds.md](freerdp-3ds.md)). Nothing here claims FreeRDP runs on a 3DS yet.
 **Audit date:** 16 October 2026; updated 18 October 2026 with the T02 hardware socket findings, and again for T04 (corrected size figures, `ConfigPath`, T04 checklist)
 **Issue:** [T03](https://github.com/soup-bowl/3ds-rdp/issues/3)
 
@@ -265,12 +265,14 @@ Done except the hardware run; see [winpr-3ds.md](winpr-3ds.md).
 
 ### T05: OpenSSL and the FreeRDP core
 
+Done except the hardware run; see [freerdp-3ds.md](freerdp-3ds.md).
+
 - [x] Cross-build OpenSSL 3.5.9 with `OPENSSL_CONFIG_OPTIONS` and a custom Configure target, and wire in the 3DS entropy source. Done in T04, because WinPR's crypto and `winpr_RAND()` need it: [`ports/openssl/3ds.conf`](../ports/openssl/3ds.conf), seeded through `getentropy()` from the PS service. pthreads are kept; the T04 platform module makes pthread keys work.
-- [ ] Configure FreeRDP with `WITH_CLIENT_COMMON=ON`, `WITH_CLIENT=OFF` and `WITH_SAMPLE=OFF`, and link `libfreerdp-client3`/`libfreerdp3`/`libwinpr3`/OpenSSL into the `.3dsx` with `-ffunction-sections -fdata-sections -Wl,--gc-sections`. Record `.3dsx` size and a size report using `READELF=arm-none-eabi-readelf`.
-- [ ] Write the client entry point (`RdpClientEntry`): apply the [runtime settings](#runtime-settings-the-3ds-client-must-set), implement explicit certificate callbacks with no global accept-all, use an RGB565 GDI surface, and skip the command-line parser.
-- [ ] Install a `rdpTransportIo.TCPConnect` callback built on the T02 connect code (`source/platform/net.c`), since FreeRDP's own connect trusts `SO_ERROR` and `poll` (see the [platform table](#unsupported-platform-assumptions-3ds)). Keep the T02 behaviour of reporting a closed port as a timeout, and say so in the error text.
-- [ ] Reach TCP → X.224 → TLS on a stock Windows host and record peak heap, failure stage and timings with the T02 harness.
-- [ ] Optional size work, measured: drop the gateway, `ntstatus` strings, unused timezone and keyboard tables, Schannel and comm through link stubs or narrow patches.
+- [x] Configure FreeRDP with `WITH_CLIENT_COMMON=ON`, `WITH_CLIENT=OFF` and `WITH_SAMPLE=OFF`, and link `libfreerdp-client3`/`libfreerdp3`/`libwinpr3`/OpenSSL into the `.3dsx` with `-ffunction-sections -fdata-sections -Wl,--gc-sections`. Record `.3dsx` size and a size report using `READELF=arm-none-eabi-readelf`. FreeRDP is built against the installed 3DS WinPR (`FREERDP_UNIFIED_BUILD=OFF`) with two patches; `3ds-rdp.3dsx` is 3,378,380 bytes ([result](freerdp-3ds.md#result-devkitarm-r68-gcc-1610-libctru-270)).
+- [x] Write the client entry point: apply the [runtime settings](#runtime-settings-the-3ds-client-must-set), implement explicit certificate callbacks with no global accept-all, use an RGB565 GDI surface, and skip the command-line parser ([client backend](freerdp-3ds.md#client-backend-sourcerdp)).
+- [x] Install a `rdpTransportIo.TCPConnect` callback built on the T02 connect code (`source/platform/net.c`), since FreeRDP's own connect trusts `SO_ERROR` and `poll` (see the [platform table](#unsupported-platform-assumptions-3ds)). Keep the T02 behaviour of reporting a closed port as a timeout, and say so in the error text.
+- [ ] Reach TCP → X.224 → TLS on a stock Windows host and record peak heap, failure stage and timings with the T02 harness. The probe and its log are in place, and the backend reaches NLA against a FreeRDP server on a desktop loopback ([check](freerdp-3ds.md#desktop-loopback-check)); the 3DS run is open.
+- [ ] Optional size work, measured: drop the gateway, `ntstatus` strings, unused timezone and keyboard tables, Schannel and comm through link stubs or narrow patches. The keyboard tables and most of `client/common` already drop out under `--gc-sections`; the rest is about 163 KB.
 
 ### T06 onwards
 
@@ -280,7 +282,7 @@ Done except the hardware run; see [winpr-3ds.md](winpr-3ds.md).
 ## Open risks
 
 - **Wait/event model:** this is the biggest unknown for T04. If WinPR's fd-based waits cannot be mapped cheaply onto the 3DS, the port needs a larger platform layer than "narrowly scoped patches". T02's finding that `poll` does not wake early while connecting makes this more likely; T04 has to measure it on connected sockets.
-- **Binary size and heap on Old 3DS:** these are unknown until the ARM build exists. The x86-64 figures (about 1.5 MB FreeRDP/WinPR plus 2.0 MB OpenSSL) are only proportions.
+- **Binary size and heap on Old 3DS:** the ARM build is 3.2 MiB with about 0.97 MB FreeRDP/WinPR and 1.6 MB OpenSSL retained ([T05](freerdp-3ds.md#result-devkitarm-r68-gcc-1610-libctru-270)); heap figures need the hardware run.
 - **Classic graphics:** FreeRDP's sample server sends RemoteFX only, so the classic bitmap and order path has not been exercised by this audit.
 - **NTLM deprecation on Windows:** local-account and GNOME logins rely on NTLMv2. If a future Windows release turns NTLM off by default, Kerberos support (IAKerb, local KDC) would be needed. See [Authentication coverage](#authentication-coverage).
 - **Upstream cadence:** FreeRDP 3.x patch releases often contain security fixes. Re-pin deliberately (scripts, profile, this document) rather than tracking `master`.
