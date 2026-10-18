@@ -78,7 +78,7 @@ Press **X** to set a host, then **A** to probe it once or **R** to probe repeate
 
 In the FreeRDP build, **SELECT** runs an RDP probe to the same host: it shows each stage, asks you to accept or reject the server certificate (for this connection only), and stops when NLA asks for credentials, which T06 adds. FreeRDP's own log goes to `sdmc:/3ds/3ds-rdp/rdp-wlog.log`. See [docs/freerdp-3ds.md](docs/freerdp-3ds.md#hardware-test-procedure).
 
-**Hardware verification is pending** for the T01 bootstrap, the T02 harness and the T05 RDP probe: none has been confirmed on a real 3DS yet. The T05 backend has only run on a desktop loopback against a FreeRDP server ([docs/freerdp-3ds.md](docs/freerdp-3ds.md#desktop-loopback-check)). The T04 WinPR test has run on a New 2DS XL. It passes every non-socket test with no growth over 20 rounds, and its socket tests still need a run with a reachable echo endpoint ([docs/winpr-3ds.md](docs/winpr-3ds.md#hardware-results)).
+The T05 RDP probe has run on a New 3DS: it reaches TLS and the NLA credential request on both a Windows and a GNOME Remote Desktop host ([docs/freerdp-3ds.md](docs/freerdp-3ds.md#hardware-results)). That run also exercised the T02 TCP probe. The T04 WinPR test has run on a New 2DS XL. It passes every non-socket test with no growth over 20 rounds, and its socket tests still need a run with a reachable echo endpoint ([docs/winpr-3ds.md](docs/winpr-3ds.md#hardware-results)).
 
 ## Layout
 
@@ -98,4 +98,4 @@ In the FreeRDP build, **SELECT** runs an RDP probe to the same host: it shows ea
 
 ## Status
 
-Milestone A is port viability. The network/diagnostics harness (T02) is in place, the FreeRDP/WinPR audit and desktop reference build (T03) are recorded in [docs/freerdp-audit.md](docs/freerdp-audit.md), WinPR cross-builds for the 3DS with a primitives test (T04, [docs/winpr-3ds.md](docs/winpr-3ds.md)), and the FreeRDP core links into the app with an RDP probe up to NLA that is waiting for a hardware run against Windows (T05, [docs/freerdp-3ds.md](docs/freerdp-3ds.md)). Next is an NLA session on unmodified Windows (T06–T08).
+Milestone A is port viability. The network/diagnostics harness (T02) is in place, the FreeRDP/WinPR audit and desktop reference build (T03) are recorded in [docs/freerdp-audit.md](docs/freerdp-audit.md), WinPR cross-builds for the 3DS with a primitives test (T04, [docs/winpr-3ds.md](docs/winpr-3ds.md)), and the FreeRDP core links into the app with an RDP probe that reaches NLA on Windows from a New 3DS (T05, [docs/freerdp-3ds.md](docs/freerdp-3ds.md)). Next is an NLA session on unmodified Windows (T06–T08).

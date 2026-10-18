@@ -1,6 +1,6 @@
 # FreeRDP core on 3DS (T05)
 
-**Status:** The FreeRDP core (`libfreerdp3`), the client library (`libfreerdp-client3`), WinPR and OpenSSL cross-compile with devkitARM and link into `3ds-rdp.3dsx`. The app has a client entry point, a `TCPConnect` callback built on the T02 connect, an explicit certificate decision and a connection thread. It runs a probe through TCP → X.224 → TLS → NLA and stops when NLA asks for credentials (T06). The same backend source was run on Linux against a FreeRDP NLA server on loopback ([below](#desktop-loopback-check)). **On a New 3DS it reached `nla` against GNOME Remote Desktop**; a Windows host and a heap question are still open ([hardware results](#hardware-results)).
+**Status:** The FreeRDP core (`libfreerdp3`), the client library (`libfreerdp-client3`), WinPR and OpenSSL cross-compile with devkitARM and link into `3ds-rdp.3dsx`. The app has a client entry point, a `TCPConnect` callback built on the T02 connect, an explicit certificate decision and a connection thread. It runs a probe through TCP → X.224 → TLS → NLA and stops when NLA asks for credentials (T06). The same backend source was run on Linux against a FreeRDP NLA server on loopback ([below](#desktop-loopback-check)). **On a New 3DS it reached `nla` against Windows and GNOME Remote Desktop** ([hardware results](#hardware-results)).
 **Date:** 18 October 2026
 **Issue:** [T05](https://github.com/soup-bowl/3ds-rdp/issues/5)
 **Scope:** The minimal FreeRDP client core and its TLS backend in the 3DS build, the client entry point and the callbacks needed to reach server negotiation. Channels and video codecs are excluded, as in the [T03 profile](freerdp-audit.md#selected-feature-switches). Credentials and NLA are T06, the session and graphics T07.
@@ -26,11 +26,11 @@ A plain `make` still builds `3ds-rdp.3dsx` without FreeRDP; the **SELECT** probe
 
 | Measure | Value |
 | --- | --- |
-| `3ds-rdp.3dsx` | **3,378,468 bytes** (3.2 MiB); a plain `make` without FreeRDP is 218,944 bytes |
-| `3ds-rdp.elf` text / data / bss | 3,230,932 / 25,964 / 101,060 bytes |
-| FreeRDP + WinPR code and data retained | 967,728 bytes, without string literals |
+| `3ds-rdp.3dsx` | **3,378,840 bytes** (3.2 MiB); a plain `make` without FreeRDP is 218,944 bytes |
+| `3ds-rdp.elf` text / data / bss | 3,231,300 / 25,964 / 101,060 bytes |
+| FreeRDP + WinPR code and data retained | 967,744 bytes, without string literals |
 | `libcrypto.a` / `libssl.a` retained | 1,358,477 / 284,971 bytes |
-| String literals, all objects | 467,747 bytes (merged by `ld`, cannot be attributed) |
+| String literals, all objects | 467,895 bytes (merged by `ld`, cannot be attributed) |
 | newlib, libctru, libsysbase, libgcc | 248,424 bytes |
 | Static archives (with debug info) | `libfreerdp3.a` 16,840,360, `libfreerdp-client3.a` 1,146,404, `libwinpr3.a` 4,819,444 |
 
@@ -64,7 +64,7 @@ Compared with the x86-64 reference (1,165,727 bytes of FreeRDP + WinPR), the ARM
 
 ## Port changes for FreeRDP
 
-FreeRDP needed two source patches and a few more C library pieces in the WinPR 3DS module. Every other file builds unchanged; the remaining compiler warnings are upstream deprecation notices.
+FreeRDP needed three source patches and a few more C library pieces in the WinPR 3DS module. Every other file builds unchanged; the remaining compiler warnings are upstream deprecation notices.
 
 ### Upstream deviations
 
@@ -72,6 +72,7 @@ FreeRDP needed two source patches and a few more C library pieces in the WinPR 3
 | --- | --- | --- | --- | --- |
 | 0001 | `libfreerdp/crypto/x509_utils.c` | `fp_len` is `unsigned int`, not `UINT32` | `X509_digest()` takes `unsigned int*`. On 32-bit ARM `UINT32` is `unsigned long`, and GCC 14+ makes the mismatch an error. | Upstreamable (bug on 32-bit) |
 | 0002 | `libfreerdp/utils/http.c` | Under `OPENSSL_NO_SOCK`, `freerdp_http_request()` fails with a log line instead of using `BIO_s_connect()` | A `no-sock` OpenSSL has no connect BIO, so the file does not compile with GCC 14+. The desktop reference build has the same latent problem and only links because `--gc-sections` drops the function. Only Azure AD uses it. | Upstreamable |
+| 0003 | `libfreerdp/common/settings.c`, `core/test/TestSettings.c` | `freerdp_settings_get_codecs_flags()` leaves out progressive, ClearCodec, alpha and AVC420/444 when `SupportGraphicsPipeline` is off; the upstream test covers the new case | Only RDPGFX uses those codecs, but `rdp_client_connect()` created them on every connection: about 5.5 MB of buffers (progressive 3.6 MB, ClearCodec 1.9 MB) that a client without the graphics pipeline never touches. Found in hardware run 2. | Upstreamable (the function has a `TODO: check other codecs flags`) |
 
 ### C library additions (`ports/winpr/n3ds/`)
 
@@ -211,17 +212,42 @@ The logs contain no credentials: T05 never asks for any. `rdp-wlog.log` holds Fr
 
 Findings:
 
-- **Heap before TCP is about 17.7 MB on the 3DS.** About 7 MB of it stays with the context until it is freed (8,326K → 1,289K). On Linux the same context is also about 7 MB: FreeRDP allocates its bulk compression contexts up front (two XCRUSH contexts of 2.6 MB each, two NCRUSH of 325 KB and four MPPC of 128 KB). The other **~10.5 MB is allocated before TCP and freed at disconnect on the 3DS only**. On Linux, `freerdp_connect()` allocates just 195 KB in that window, so it is something platform-specific, possibly the connection thread's setup in libctru. The probe now logs `rdp heap` checkpoints before and after context creation, after the thread starts, at pre-connect and after disconnect, so the next run shows where it goes. The New 3DS has room for it. The Old 3DS budget question in the [audit](freerdp-audit.md#open-risks) depends on it, and the bulk contexts are a candidate for trimming (compression is not even negotiated until later).
+- **Heap before TCP is about 17.7 MB.** Run 3's checkpoints split it (see below). It is FreeRDP's own up-front allocation, not something 3DS-specific: an earlier Linux trace missed it because it only counted `malloc`/`calloc`, not aligned allocations.
 - **`SO_RCVBUF` and `SO_KEEPALIVE` are rejected by the SOC service.** Both are logged and ignored; neither stopped the connection.
 - **`x509_utils_from_pem: BIO_new failed` and "REMOTE HOST IDENTIFICATION HAS CHANGED"** in `rdp-wlog.log` are harmless. FreeRDP looks for a stored certificate (`/3ds/3ds-rdp/server/<host>_<port>.pem`), finds none because T05 stores nothing, and prints its misleading changed-key block, as the [audit](freerdp-audit.md#runtime-settings-the-3ds-client-must-set) noted. The prompt correctly says "not trusted", not "changed".
 - **`OpenSSL LEGACY provider failed to load`** is expected: MD4 and RC4 come from WinPR ([audit](freerdp-audit.md#tlscrypto-backend)).
 
-**Still open:** a stock **Windows** host (the technical basis's go/no-go target), and the heap checkpoints above.
+**Run 3** (New 3DS, 18 October 2026, CI build with the heap checkpoints, `.3dsx` 3,379,720 bytes). **Both hosts reached `nla`**:
+
+| Item | GNOME Remote Desktop (192.168.1.12) | **Windows** (192.168.1.15) |
+| --- | --- | --- |
+| Furthest stage and error | `nla`, `ERRCONNECT_CONNECT_CANCELLED` | `nla`, `ERRCONNECT_CONNECT_CANCELLED` |
+| `setup` / `tcp` / `x224` | 364 / 98 / 36 ms | 265 / 102 / 123 ms |
+| `tls` to the prompt (handshake) | about 560 ms | about 470 ms |
+| Certificate | CN `GNOME`, self-signed, name mismatch | CN `DESKTOP-79P3JDR`, self-signed, name mismatch; SHA-256 `65:b8:9a:8f:…:4d:07` |
+| Heap after the context was freed | 1,289K (start 1,043K: one-time global state) | 1,289K (start 1,289K) |
+
+Heap checkpoints, the same on both hosts:
+
+| Point | Heap | Step |
+| --- | ---: | --- |
+| before context | 1,044K | |
+| after context | 7,951K | **+6.9 MB**: bulk compression contexts (two XCRUSH at 2.6 MB, two NCRUSH, four MPPC), created in `rdp_new()` |
+| after thread start | 8,212K | +260K: the 256 KiB connection thread stack |
+| at pre-connect | 8,212K | |
+| at `tcp` | 18,797K | **+10.5 MB**: `rdp_client_connect()` creates the decoders before connecting |
+| after disconnect | 8,326K | decoders freed |
+| after context free | 1,289K | |
+
+On Linux, with aligned allocations counted, the decoder step is 12.5 MB at 800 × 480: progressive 3.6 MB, ClearCodec 1.9 MB and planar 6.75 MB (four buffers sized for the desktop). Progressive and ClearCodec are graphics-pipeline codecs that this client never uses, so **patch 0003** stops creating them when the pipeline is off. On Linux that takes the step from 12.5 MB to 7.0 MB, and the connection still reaches `nla`. On the 3DS it should take the peak from about 19 MB to about 13.5 MB; the next run will show the real figure. Planar is used for 32 bpp classic bitmaps. At 16 bpp the host should send interleaved RLE, so T07 can check whether planar is needed at all.
+
+Windows took 123 ms for X.224 against GNOME's 36 ms, and both TLS handshakes took about 0.5 s on the ARM11 (RSA-2048 server keys).
+
+**T05 is met on hardware:** a New 3DS reaches TLS negotiation and the NLA credential request on stock Windows and GNOME hosts, with binary size, peak heap and failure stage recorded. Credentials are T06.
 
 ## Open items
 
-- **Windows host.** The 3DS has reached `nla` on GNOME Remote Desktop; repeat against an NLA-required Windows host.
-- **Heap before TCP** (~10.5 MB more on the 3DS than on Linux), and whether the bulk compression contexts (~7 MB) can be created later or smaller.
+- **Heap with patch 0003** on the 3DS (expected peak about 13.5 MB). Planar (about 6.7 MB at 800 × 480) and the bulk compression contexts (6.9 MB) are the next candidates, for T07 and the Old 3DS budget.
 - **Thread stack use.** 256 KiB is a guess with margin. Measure it, for example by filling the stack with a pattern.
 - **SOC calls from two threads.** The main thread makes no socket calls while the probe runs, so this is still unmeasured ([T04 limitations](winpr-3ds.md#limitations-and-missing-apis)).
 - **CA bundle.** None is shipped, so trusted certificates also reach the prompt. Decide in T13.

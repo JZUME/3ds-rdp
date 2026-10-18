@@ -1,0 +1,47 @@
+diff --git a/libfreerdp/common/settings.c b/libfreerdp/common/settings.c
+index 46db56f..5e3a5a4 100644
+--- a/libfreerdp/common/settings.c
++++ b/libfreerdp/common/settings.c
+@@ -2022,6 +2022,14 @@ UINT32 freerdp_settings_get_codecs_flags(const rdpSettings* settings)
+ 	{
+ 		flags &= (uint32_t)~FREERDP_CODEC_NSCODEC;
+ 	}
++	/* These codecs are only used by the graphics pipeline (RDPGFX). Without it their
++	 * contexts and buffers (several MB for progressive and ClearCodec) are never used. */
++	if (settings->SupportGraphicsPipeline == FALSE)
++	{
++		flags &= (uint32_t)~(FREERDP_CODEC_PROGRESSIVE | FREERDP_CODEC_CLEARCODEC |
++		                     FREERDP_CODEC_ALPHACODEC | FREERDP_CODEC_AVC420 |
++		                     FREERDP_CODEC_AVC444);
++	}
+ 	/*TODO: check other codecs flags */
+ 	return flags;
+ }
+diff --git a/libfreerdp/core/test/TestSettings.c b/libfreerdp/core/test/TestSettings.c
+index 17b2244..1942587 100644
+--- a/libfreerdp/core/test/TestSettings.c
++++ b/libfreerdp/core/test/TestSettings.c
+@@ -301,6 +301,8 @@ static BOOL test_helpers(void)
+ 	rdpSettings* settings = freerdp_settings_new(0);
+ 	if (!settings)
+ 		goto fail;
++	if (!freerdp_settings_set_bool(settings, FreeRDP_SupportGraphicsPipeline, TRUE))
++		goto fail;
+ 	if (!freerdp_settings_set_bool(settings, FreeRDP_RemoteFxCodec, TRUE))
+ 		goto fail;
+ 	if (!freerdp_settings_set_bool(settings, FreeRDP_NSCodec, TRUE))
+@@ -327,6 +329,14 @@ static BOOL test_helpers(void)
+ 	if (flags != (FREERDP_CODEC_ALL & ~FREERDP_CODEC_REMOTEFX))
+ 		goto fail;
+ 
++	if (!freerdp_settings_set_bool(settings, FreeRDP_SupportGraphicsPipeline, FALSE))
++		goto fail;
++	flags = freerdp_settings_get_codecs_flags(settings);
++	if (flags != (FREERDP_CODEC_ALL & ~(FREERDP_CODEC_REMOTEFX | FREERDP_CODEC_PROGRESSIVE |
++	                                    FREERDP_CODEC_CLEARCODEC | FREERDP_CODEC_ALPHACODEC |
++	                                    FREERDP_CODEC_AVC420 | FREERDP_CODEC_AVC444)))
++		goto fail;
++
+ 	rc = TRUE;
+ fail:
+ 	freerdp_settings_free(settings);
