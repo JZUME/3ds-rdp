@@ -70,3 +70,8 @@ void platform_select_bottom(void)
 {
 	consoleSelect(&s_bottom);
 }
+
+void platform_flush_screen(void)
+{
+	gfxFlushBuffers();
+}

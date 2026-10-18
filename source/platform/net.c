@@ -113,6 +113,8 @@ const char *net_error_text(const net_result *result)
 		return "host unreachable";
 	case ENETUNREACH:
 		return "network unreachable";
+	case ECANCELED:
+		return "cancelled";
 	default:
 		break;
 	}
@@ -195,12 +197,40 @@ static bool resolve(const char *host, u16 port, struct sockaddr_in *addr, net_re
 /* Wait in short slices: on hardware poll did not wake when a connect completed. */
 #define CONNECT_POLL_SLICE_MS 20
 
+/* Socket calls should return within milliseconds; log any that stall. */
+#define SLOW_CALL_MS 500
+
+static void note_slow(const char *call, u64 start)
+{
+	int saved = errno;
+	u32 ms = since(start);
+
+	if (ms >= SLOW_CALL_MS) {
+		diag_logf("slow %s: %lu ms", call, (unsigned long)ms);
+	}
+	errno = saved;
+}
+
 static bool is_connected(int fd)
 {
 	struct sockaddr_in peer;
 	socklen_t len = sizeof(peer);
+	u64 start = diag_now_ms();
+	bool connected = getpeername(fd, (struct sockaddr *)&peer, &len) == 0;
 
-	return getpeername(fd, (struct sockaddr *)&peer, &len) == 0;
+	note_slow("getpeername", start);
+	return connected;
+}
+
+/* connect() with stall logging. Returns 0 or an errno value. */
+static int try_connect(int fd, const struct sockaddr_in *addr)
+{
+	u64 start = diag_now_ms();
+	int rc = connect(fd, (const struct sockaddr *)addr, sizeof(*addr));
+	int err = rc == 0 ? 0 : errno;
+
+	note_slow("connect", start);
+	return err;
 }
 
 /*
@@ -210,11 +240,13 @@ static bool is_connected(int fd)
  * and poll only returned at its timeout, so neither decides the outcome.
  * Completion is getpeername() succeeding (or connect() returning EISCONN);
  * failure is connect() returning anything other than "still connecting".
+ * wait, if set, is called after every slice and can cancel (ECANCELED).
  */
-static int connect_bounded(int fd, const struct sockaddr_in *addr, u32 timeout_ms, connect_trace *trace)
+static int connect_bounded(int fd, const struct sockaddr_in *addr, u32 timeout_ms, net_wait_fn wait,
+	connect_trace *trace)
 {
-	const struct sockaddr *sa = (const struct sockaddr *)addr;
-	u64 deadline = diag_now_ms() + timeout_ms;
+	u64 begin = diag_now_ms();
+	u64 deadline = begin + timeout_ms;
 	int flags = fcntl(fd, F_GETFL, 0);
 	int result;
 
@@ -222,23 +254,24 @@ static int connect_bounded(int fd, const struct sockaddr_in *addr, u32 timeout_m
 		return errno;
 	}
 
-	if (connect(fd, sa, sizeof(*addr)) == 0) {
-		return 0;
-	}
-	if (errno != EINPROGRESS) {
-		return errno;
+	result = try_connect(fd, addr);
+	if (result != EINPROGRESS) {
+		return result;
 	}
 
 	for (;;) {
 		struct pollfd pfd;
 		u64 now = diag_now_ms();
 		u64 left = deadline > now ? deadline - now : 0;
+		int rc;
 
 		pfd.fd = fd;
 		pfd.events = POLLOUT;
 		pfd.revents = 0;
 
-		if (poll(&pfd, 1, (int)(left < CONNECT_POLL_SLICE_MS ? left : CONNECT_POLL_SLICE_MS)) < 0) {
+		rc = poll(&pfd, 1, (int)(left < CONNECT_POLL_SLICE_MS ? left : CONNECT_POLL_SLICE_MS));
+		note_slow("poll", now);
+		if (rc < 0) {
 			result = errno;
 			break;
 		}
@@ -250,19 +283,22 @@ static int connect_bounded(int fd, const struct sockaddr_in *addr, u32 timeout_m
 			break;
 		}
 
-		if (connect(fd, sa, sizeof(*addr)) == 0 || errno == EISCONN) {
-			trace->recheck = EISCONN;
+		result = try_connect(fd, addr);
+		trace->recheck = result;
+		if (result == 0 || result == EISCONN) {
 			result = 0;
 			break;
 		}
-		trace->recheck = errno;
-		if (errno != EALREADY && errno != EINPROGRESS) {
-			result = errno;
+		if (result != EALREADY && result != EINPROGRESS) {
 			break;
 		}
 
 		if (diag_now_ms() >= deadline) {
 			result = ETIMEDOUT;
+			break;
+		}
+		if (wait != NULL && !wait(since(begin), timeout_ms)) {
+			result = ECANCELED;
 			break;
 		}
 	}
@@ -276,13 +312,10 @@ static int connect_bounded(int fd, const struct sockaddr_in *addr, u32 timeout_m
 
 static int connect_blocking(int fd, const struct sockaddr_in *addr)
 {
-	if (connect(fd, (const struct sockaddr *)addr, sizeof(*addr)) == 0) {
-		return 0;
-	}
-	return errno;
+	return try_connect(fd, addr);
 }
 
-bool net_tcp_probe(const char *host, u16 port, u32 timeout_ms, bool blocking, net_result *out)
+bool net_tcp_probe(const char *host, u16 port, u32 timeout_ms, bool blocking, net_wait_fn wait, net_result *out)
 {
 	u64 total_start = diag_now_ms();
 	u64 start;
@@ -311,7 +344,7 @@ bool net_tcp_probe(const char *host, u16 port, u32 timeout_ms, bool blocking, ne
 	}
 
 	start = diag_now_ms();
-	err = blocking ? connect_blocking(fd, &addr) : connect_bounded(fd, &addr, timeout_ms, &trace);
+	err = blocking ? connect_blocking(fd, &addr) : connect_bounded(fd, &addr, timeout_ms, wait, &trace);
 	out->connect_ms = since(start);
 	if (blocking) {
 		snprintf(raw, sizeof(raw), "blocking");

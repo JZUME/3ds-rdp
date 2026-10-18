@@ -24,6 +24,12 @@ typedef struct {
 	char peer[16];          /* resolved IPv4 address */
 } net_result;
 
+/*
+ * Called after each ~20 ms wait while a non-blocking connect is pending, with
+ * the time spent so far. Return false to cancel the connect (ECANCELED).
+ */
+typedef bool (*net_wait_fn)(u32 elapsed_ms, u32 timeout_ms);
+
 bool net_init(void);
 void net_exit(void);
 bool net_ready(void);
@@ -34,9 +40,11 @@ bool net_ready(void);
  * the system resolver, which applies its own timeout.
  *
  * blocking uses a plain blocking connect() instead, bounded only by the 3DS
- * stack's own TCP timeout. It exists to cross-check the non-blocking path.
+ * stack's own TCP timeout, and wait is not called. It exists to cross-check
+ * the non-blocking path.
  */
-bool net_tcp_probe(const char *host, u16 port, u32 timeout_ms, bool blocking, net_result *out);
+bool net_tcp_probe(const char *host, u16 port, u32 timeout_ms, bool blocking, net_wait_fn wait,
+	net_result *out);
 
 const char *net_stage_name(net_stage stage);
 const char *net_error_text(const net_result *result);

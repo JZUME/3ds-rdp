@@ -18,4 +18,7 @@ bool platform_is_new_3ds(void);
 void platform_select_top(void);
 void platform_select_bottom(void);
 
+/* Push console text to the LCD now, for output written during a long call. */
+void platform_flush_screen(void);
+
 #endif

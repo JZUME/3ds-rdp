@@ -95,6 +95,7 @@ static void write_line(const char *screen, const char *file)
 {
 	platform_select_bottom();
 	printf("%s\n", screen);
+	platform_flush_screen();
 
 	if (s_log != NULL) {
 		fprintf(s_log, "[%8lu] %s\n", (unsigned long)(diag_now_ms() - s_start_ms), file);

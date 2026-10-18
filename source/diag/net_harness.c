@@ -1,4 +1,5 @@
 #include <ctype.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -168,6 +169,8 @@ void net_harness_draw(void)
 			s_running ? "  (B stops)" : "");
 	}
 
+	printf("\x1b[17;2Hstatus    %-36.36s", s_running ? "running" : "idle");
+
 	printf("\x1b[21;2HA probe once     R run x%-3lu   B stop", (unsigned long)s_config.attempts);
 	printf("\x1b[22;2HX edit host      Y edit port  L connect mode");
 	printf("\x1b[23;2HSTART exit");
@@ -269,11 +272,30 @@ static void finish_run(bool cancelled)
 		mem.heap_used / 1024, mem.heap_peak / 1024);
 }
 
+/* Live countdown during a connect; B (held) cancels it. */
+static bool connect_wait(u32 elapsed_ms, u32 timeout_ms)
+{
+	hidScanInput();
+	if (hidKeysHeld() & KEY_B) {
+		return false;
+	}
+
+	platform_select_top();
+	printf("\x1b[17;2Hstatus    connecting %2lu.%lu / %lu s  (B cancels)    ", (unsigned long)(elapsed_ms / 1000),
+		(unsigned long)(elapsed_ms % 1000 / 100), (unsigned long)(timeout_ms / 1000));
+	platform_flush_screen();
+	return true;
+}
+
 static void run_one(void)
 {
 	diag_logf("#%lu %s:%u", (unsigned long)(s_run.done + 1), s_config.host, s_config.port);
 
-	net_tcp_probe(s_config.host, s_config.port, s_config.timeout_ms, s_config.blocking, &s_last);
+	platform_select_top();
+	printf("\x1b[17;2Hstatus    %-36.36s", s_config.blocking ? "connecting (blocking, no cancel)" : "connecting");
+	platform_flush_screen();
+
+	net_tcp_probe(s_config.host, s_config.port, s_config.timeout_ms, s_config.blocking, connect_wait, &s_last);
 	s_have_result = true;
 	s_run.done++;
 
@@ -293,7 +315,9 @@ static void run_one(void)
 	diag_logf("#%lu %s in %lu ms", (unsigned long)s_run.done, s_last.ok ? "ok" : "FAIL",
 		(unsigned long)s_last.total_ms);
 
-	if (s_run.done >= s_run.total) {
+	if (!s_last.ok && s_last.error == ECANCELED) {
+		finish_run(true);
+	} else if (s_run.done >= s_run.total) {
 		finish_run(false);
 	}
 }

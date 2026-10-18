@@ -8,13 +8,13 @@ The `.3dsx` contains a TCP probe used to check 3DS networking before FreeRDP is 
 | --- | --- |
 | **A** | Probe once |
 | **R** | Run `attempts` probes back to back, then print a summary |
-| **B** | Stop a run after the current probe |
+| **B** | Cancel the connect in progress (non-blocking mode) and stop the run |
 | **X** | Edit host (software keyboard) |
 | **Y** | Edit port (number pad) |
 | **L** | Toggle connect mode (non-blocking / blocking) |
 | **START** | Exit |
 
-The top screen shows the configuration, the last result and run progress. The bottom screen shows the log as it is written.
+The top screen shows the configuration, the last result and run progress. While a non-blocking connect is waiting, its status line counts up to the timeout. If the counter stops moving, a socket call has stalled. The bottom screen shows the log as it is written.
 
 ## Configuration
 
@@ -67,6 +67,8 @@ The connect line ends with raw values in brackets, e.g. `[polls 1 rev 0x10 reche
 | `so_error` | the raw `SO_ERROR` value |
 
 libctru does not convert `revents` or `SO_ERROR` from the 3DS stack's own numbering. They are recorded as-is for debugging.
+
+Any socket call in the connect stage that takes 500 ms or more is logged as it returns, e.g. `slow poll: 3012 ms`. If a probe never finishes, the last log line shows how far it got.
 
 ## Log
 
