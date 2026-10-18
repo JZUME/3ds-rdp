@@ -260,7 +260,8 @@ Done except the hardware run; see [winpr-3ds.md](winpr-3ds.md).
 - [x] Work through the [required primitives](#required-winpr-primitives-t04-scope) and the [platform assumptions](#unsupported-platform-assumptions-3ds). The build also found two problems the table did not predict: newlib's pthread keys and `getentropy()` depend on syscall hooks libctru does not provide, and both fail silently because the references are weak.
 - [x] Keep every change as a narrow patch under a dedicated directory, plus a deviation list: [`ports/winpr/`](../ports/winpr), [deviations](winpr-3ds.md#upstream-deviations).
 - [x] Build a small `.3dsx` test that exercises the primitives, repeats for growth and measures wake latency against a socket: [`tests/winpr-3ds`](../tests/winpr-3ds), with an echo mode in `scripts/tcp-endpoint.py`. Waitable timers are not implemented on the 3DS and are not tested; FreeRDP's client does not use them.
-- [ ] Run the test on hardware (New 2DS XL; no Old-family console is available), record the results and choose the default poll slice.
+- [x] Run the test on hardware (New 2DS XL; no Old-family console is available): every non-socket test passes, with no heap or fd growth over 20 rounds.
+- [ ] Repeat the socket tests (`sockwait`, `echo`) with a reachable echo endpoint, and choose the default poll slice. The first run hit a closed port.
 
 ### T05: OpenSSL and the FreeRDP core
 

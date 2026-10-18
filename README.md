@@ -68,7 +68,7 @@ Copy `3ds-rdp.3dsx` to `sdmc:/3ds/` and launch it from the Homebrew Launcher. Pr
 
 Press **X** to set a host, then **A** to probe it once or **R** to probe repeatedly. The log is written to `sdmc:/3ds/3ds-rdp/diag.log`. See [docs/network-harness.md](docs/network-harness.md) for controls, configuration, stages and the test procedure, and `scripts/tcp-endpoint.py` for a controlled endpoint to probe.
 
-**Hardware verification is pending.** Neither the T01 bootstrap, the T02 harness nor the T04 WinPR test has been confirmed on a real 3DS yet.
+**Hardware verification is pending** for the T01 bootstrap and the T02 harness: neither has been confirmed on a real 3DS yet. The T04 WinPR test has run on a New 2DS XL. It passes every non-socket test with no growth over 20 rounds, and its socket tests still need a run with a reachable echo endpoint ([docs/winpr-3ds.md](docs/winpr-3ds.md#hardware-results)).
 
 ## Layout
 

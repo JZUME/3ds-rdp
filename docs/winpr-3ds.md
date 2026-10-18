@@ -1,6 +1,6 @@
 # WinPR on 3DS (T04)
 
-**Status:** The WinPR subset FreeRDP needs, and OpenSSL 3.5.9 under it, cross-compile with devkitARM and link into a test `.3dsx` (`tests/winpr-3ds`) that exercises the primitives below. **The test has not been run on a 3DS yet**, so none of the run-time behaviour described here is confirmed on hardware. The [hardware procedure](#hardware-test-procedure) and the results table at the end are what is still open.
+**Status:** The WinPR subset FreeRDP needs, and OpenSSL 3.5.9 under it, cross-compile with devkitARM and link into a test `.3dsx` (`tests/winpr-3ds`) that exercises the primitives below. On a New 2DS XL every non-socket test passes, and 20 repeated rounds show no heap or fd growth ([results](#hardware-results)). **The two socket tests have not run yet**: the echo endpoint refused the connection, so the SOC `poll()` wake-up behaviour and the default poll slice are still open.
 **Date:** 18 October 2026
 **Issue:** [T04](https://github.com/soup-bowl/3ds-rdp/issues/4)
 **Scope:** The [required WinPR primitives](freerdp-audit.md#required-winpr-primitives-t04-scope) from the T03 audit: time, synchronisation, threads, sockets, entropy and crypto, files and paths. No FreeRDP protocol code is built yet (T05).
@@ -205,6 +205,7 @@ Round 1 is a warm-up for growth purposes: WinPR, WLog and OpenSSL allocate their
    python3 scripts/tcp-endpoint.py --echo --port 3390
    ```
 
+   Check that it prints `listening on 0.0.0.0:3390 (echo)` and keeps running. From another machine on the LAN (not the PC itself), `nc <pc-ip> 3390` should connect and echo what you type. If that fails, allow inbound TCP 3390 in the PC's firewall (`sudo ufw allow 3390/tcp`, or allow Python through Windows Defender Firewall for private networks). While the 3DS test runs, the endpoint prints one `echoing` line per connection; if none appear, the 3DS never reached it.
 3. Launch **3DS RDP WinPR test** from the Homebrew Launcher, press **X** and enter the PC's address.
 4. Press **A** once and check the bottom screen for `FAIL` lines.
 5. Press **R** for the 20-round run and wait for the `repeat` line.
@@ -215,15 +216,40 @@ The logs contain no credentials: the test never asks for any.
 
 ## Hardware results
 
-**Pending.** Nothing in this document has been run on a 3DS yet. Testing is on a New Nintendo 2DS XL (New family: same CPU, memory and system services as the New 3DS). There is no Old-family console available, so Old 3DS/2DS results stay open, as the technical basis already treats Old-model support as a separate goal.
+New Nintendo 2DS XL, 18 October 2026, test 0.0.9 from the PR's CI build. It is a New-family console (same CPU, memory and system services as the New 3DS; `APT_CheckNew3DS` reports it as New). There is no Old-family console available, so Old 3DS/2DS results stay open, as the technical basis already treats Old-model support as a separate goal.
+
+**Run 1:** one round (**A**) and the 20-round repeat (**R**), poll slice 10 ms. 14 of 16 tests passed in every round. `sockwait` and `echo` failed at connect because nothing accepted the connection (see below), so the socket figures are still missing.
 
 | Item | New 2DS XL |
 | --- | --- |
-| All tests pass (slice 10 ms) | |
-| `wake`: SetEvent → wake, avg / max | |
-| `sockwait`: idle wait duration, SetEvent → wake | |
-| `echo`: poll vs WinPR round trip, min / avg / max | |
-| Does SOC `poll()` return early on readable data? | |
-| `repeat`: heap round 2 → 20, fds left | |
-| `entropy`: services available (`ps`, `sslc`), any failure | |
-| Chosen default poll slice | |
+| Non-socket tests (14) | **All pass, all 21 rounds** |
+| `time` | `Sleep(20)` 20,036–20,041 µs; tick +20 ms |
+| `event` | 30 ms timeout took 30,062–30,072 µs |
+| `wake`: SetEvent → wake (event-only wait), avg / max | 46–51 µs / 62 µs worst |
+| `sem`: cross-thread release → wake | 56–78 µs |
+| `threads` | 4 × 1000 increments in 8.5–9.7 ms, per-thread last error correct |
+| `tls`, `once`, `waitmul`, `mutex` | pass every round |
+| `entropy`: services available | `ps+sslc`; `getentropy`, `winpr_RAND` and `RAND_status` all succeed |
+| `crypto` | All known answers match (SHA-256, MD5, internal MD4, HMAC-MD5, internal RC4) |
+| `files` | `sdmc:` path fails and `/` path works, as predicted; 4 KiB round trip; about 420 ms per test (one outlier at 1.5 s) |
+| `env` | Computer name `192`; HOME unset; TEMP `/tmp`; registry read fails softly (−1); `LoadLibrary` NULL |
+| `repeat`: heap round 2 → 20, fds left | **1198K → 1198K (+0 B)**; no fds left (peak 4) |
+| `sockwait`, `echo` | **Not measured.** Connect to the echo endpoint failed every time |
+| Does SOC `poll()` return early on readable data? | open |
+| Chosen default poll slice | open (10 ms meanwhile) |
+
+What the run settles:
+
+- **The wait layer works on hardware.** Waits on events and semaphores wake about 50 µs after the signal, so there is no polling delay on that path. Timeouts are accurate to well under 0.1 ms.
+- **The pthread key fix works.** Without it, `tls`, `threads` (per-thread `GetLastError`) and `entropy` (`RAND_status`) would have failed.
+- **Entropy:** both the PS and SSL services work for a Homebrew Launcher app, so the primary source and the fallback are both available.
+- **No unbounded growth:** the heap is unchanged from round 2 to round 20, and every event, pipe and thread fd is closed after each round. That includes 80 threads with per-thread TEBs, so the destructor hook works.
+
+Notes for T05 from this run:
+
+- **`GetComputerNameExA` returns `192`.** The 3DS host name is its IP address, and WinPR cuts the NetBIOS name at the first dot. Set the RDP client host name explicitly, as the audit already planned.
+- **`GetKnownPath(KNOWN_PATH_TEMP)` returns `/tmp`,** which does not exist on the SD card. Nothing on the client path should rely on a temp directory.
+- **SD writes are slow:** about 0.4 s for the create/write/read/delete sequence. Keep certificate store writes off the session's critical path.
+- WinPR's timed mutex fallback once returned after 19.07 ms for a 20 ms timeout. It measures against wall-clock time; this is harmless.
+
+**Why the socket tests failed.** Each connect ended with `rev 0x00 recheck 120 peek 0 so_error -7`. That is exactly T02's signature for a **closed port** ([network-harness.md](network-harness.md)): the PC at 192.168.1.64 answered, but nothing was accepting on port 3390, and the 3DS non-blocking connect reports a refusal as a timeout. A firewall that silently drops packets would not normally produce this signature. Usually the endpoint was not running, was listening on another port, or a firewall rejected the connection. The run needs repeating with the endpoint reachable (see the checks in the [procedure](#hardware-test-procedure)).
