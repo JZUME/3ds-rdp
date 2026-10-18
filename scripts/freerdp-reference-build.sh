@@ -16,6 +16,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=scripts/freerdp-pins.sh
 source "${ROOT}/scripts/freerdp-pins.sh"
+# shellcheck source=scripts/freerdp-common.sh
+source "${ROOT}/scripts/freerdp-common.sh"
 
 WORK="${FREERDP_WORK_DIR:-${ROOT}/.freerdp}"
 JOBS="${JOBS:-$(nproc 2>/dev/null || echo 2)}"
@@ -25,37 +27,6 @@ OPENSSL_BUILD="${WORK}/build/openssl"
 OPENSSL_PREFIX="${WORK}/install/openssl"
 FREERDP_BUILD="${WORK}/build/freerdp"
 MAP="${FREERDP_BUILD}/sfreerdp.map"
-
-log() { printf '==> %s\n' "$*"; }
-
-run_logged() {
-	local logfile=$1
-	shift
-	if ! "$@" >"${logfile}" 2>&1; then
-		tail -n 40 "${logfile}"
-		echo "failed: $* (full log: ${logfile})" >&2
-		exit 1
-	fi
-}
-
-# fetch <dir> <repo> <tag> <commit>
-fetch() {
-	local dir=$1 repo=$2 tag=$3 commit=$4
-	if [[ ! -d "${dir}/.git" ]]; then
-		log "cloning ${repo} ${tag}"
-		git -c advice.detachedHead=false clone --quiet --depth 1 --branch "${tag}" "${repo}" "${dir}"
-	fi
-	local head
-	head="$(git -C "${dir}" rev-parse HEAD)"
-	if [[ "${head}" != "${commit}" ]]; then
-		echo "${dir} is at ${head}, expected ${commit} (${tag}); remove it and re-run" >&2
-		exit 1
-	fi
-	if [[ -n "$(git -C "${dir}" status --porcelain)" ]]; then
-		echo "${dir} has local changes; the reference build must use pristine upstream" >&2
-		exit 1
-	fi
-}
 
 mkdir -p "${WORK}/src" "${WORK}/build"
 fetch "${FREERDP_SRC}" "${FREERDP_REPO}" "${FREERDP_TAG}" "${FREERDP_COMMIT}"

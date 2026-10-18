@@ -1,0 +1,12 @@
+diff --git a/winpr/CMakeLists.txt b/winpr/CMakeLists.txt
+index a636795..3da376a 100644
+--- a/winpr/CMakeLists.txt
++++ b/winpr/CMakeLists.txt
+@@ -29,6 +29,7 @@ if(NOT FREERDP_UNIFIED_BUILD)
+   include(ProjectCStandard)
+   include(CommonConfigOptions)
+   include(ConfigOptions)
++  include(FindFeature)
+ 
+   # Enable coverity related pragma definitions
+   if(COVERITY_BUILD)

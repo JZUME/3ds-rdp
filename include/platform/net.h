@@ -46,6 +46,15 @@ bool net_ready(void);
 bool net_tcp_probe(const char *host, u16 port, u32 timeout_ms, bool blocking, net_wait_fn wait,
 	net_result *out);
 
+/*
+ * Same stages as the non-blocking net_tcp_probe(), but keeps the connection:
+ * returns the connected socket (left non-blocking), or -1 with out set. The
+ * caller closes it. This is the connect the FreeRDP TCPConnect callback is
+ * meant to reuse, since the 3DS stack's SO_ERROR and poll() cannot be
+ * trusted to report connect completion.
+ */
+int net_tcp_connect(const char *host, u16 port, u32 timeout_ms, net_wait_fn wait, net_result *out);
+
 const char *net_stage_name(net_stage stage);
 const char *net_error_text(const net_result *result);
 

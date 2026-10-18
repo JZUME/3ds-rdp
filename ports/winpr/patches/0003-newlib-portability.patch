@@ -1,0 +1,122 @@
+diff --git a/winpr/libwinpr/crt/string.c b/winpr/libwinpr/crt/string.c
+index 35e7981..da6f68f 100644
+--- a/winpr/libwinpr/crt/string.c
++++ b/winpr/libwinpr/crt/string.c
+@@ -859,7 +859,7 @@ char* StrSep(char** stringp, const char* delim)
+ 
+ INT64 GetLine(char** lineptr, size_t* size, FILE* stream)
+ {
+-#if defined(_WIN32)
++#if defined(_WIN32) || defined(__3DS__)
+ 	char c;
+ 	char* n;
+ 	size_t step = 32;
+diff --git a/winpr/libwinpr/file/file.c b/winpr/libwinpr/file/file.c
+index b7cc91c..7acc246 100644
+--- a/winpr/libwinpr/file/file.c
++++ b/winpr/libwinpr/file/file.c
+@@ -600,7 +600,7 @@ static INT64 FileTimeToUS(const FILETIME* ft)
+ 	return tmp;
+ }
+ 
+-#if defined(_POSIX_C_SOURCE) && (_POSIX_C_SOURCE >= 200809L)
++#if defined(_POSIX_C_SOURCE) && (_POSIX_C_SOURCE >= 200809L) && defined(UTIME_OMIT)
+ static struct timespec filetimeToTimespec(const FILETIME* ftime)
+ {
+ 	WINPR_ASSERT(ftime);
+diff --git a/winpr/libwinpr/synch/timer.c b/winpr/libwinpr/synch/timer.c
+index 70e9c7e..4f30f8f 100644
+--- a/winpr/libwinpr/synch/timer.c
++++ b/winpr/libwinpr/synch/timer.c
+@@ -896,9 +896,11 @@ static int StartTimerQueueThread(WINPR_TIMER_QUEUE* timerQueue)
+ 	pthread_mutex_init(&(timerQueue->cond_mutex), nullptr);
+ 	pthread_mutex_init(&(timerQueue->mutex), nullptr);
+ 	pthread_attr_init(&(timerQueue->attr));
++#if defined(_POSIX_PRIORITY_SCHEDULING) && defined(_POSIX_THREAD_PRIORITY_SCHEDULING)
+ 	timerQueue->param.sched_priority = sched_get_priority_max(SCHED_FIFO);
+ 	pthread_attr_setschedparam(&(timerQueue->attr), &(timerQueue->param));
+ 	pthread_attr_setschedpolicy(&(timerQueue->attr), SCHED_FIFO);
++#endif
+ 	pthread_create(&(timerQueue->thread), &(timerQueue->attr), TimerQueueThread, timerQueue);
+ 	return 0;
+ }
+--- a/winpr/libwinpr/thread/thread.c
++++ b/winpr/libwinpr/thread/thread.c
+@@ -919,7 +919,11 @@
+ 	/* Since pthread_t can be 64-bits on some systems, take just the    */
+ 	/* lower 32-bits of it for the thread ID returned by this function. */
+ 	uintptr_t ptid = WINPR_REINTERPRET_CAST(tid, pthread_t, uintptr_t);
++#if UINTPTR_MAX > UINT32_MAX
+ 	return (ptid & UINT32_MAX) ^ (ptid >> 32);
++#else
++	return (DWORD)ptid;
++#endif
+ #endif
+ }
+ 
+diff --git a/winpr/libwinpr/timezone/TimeZoneIanaAbbrevMap.c b/winpr/libwinpr/timezone/TimeZoneIanaAbbrevMap.c
+index ce041de..8a2d0e1 100644
+--- a/winpr/libwinpr/timezone/TimeZoneIanaAbbrevMap.c
++++ b/winpr/libwinpr/timezone/TimeZoneIanaAbbrevMap.c
+@@ -81,7 +81,11 @@ static void append_timezone(const char* dir, const char* name)
+ 	const time_t t = time(nullptr);
+ 	struct tm lt = WINPR_C_ARRAY_INIT;
+ 	(void)localtime_r(&t, &lt);
++#if defined(WINPR_HAVE_TM_GMTOFF)
+ 	append(tz, lt.tm_zone);
++#else
++	append(tz, tzname[(lt.tm_isdst > 0) ? 1 : 0]);
++#endif
+ 	restoreSavedTZ(oldtz);
+ 	free(tz);
+ }
+diff --git a/winpr/libwinpr/timezone/timezone.c b/winpr/libwinpr/timezone/timezone.c
+index 5e48e39..c544b78 100644
+--- a/winpr/libwinpr/timezone/timezone.c
++++ b/winpr/libwinpr/timezone/timezone.c
+@@ -378,7 +378,31 @@ static struct tm systemtime2tm(const SYSTEMTIME* st)
+ static LONG get_gmtoff_min(const struct tm* t)
+ {
+ 	WINPR_ASSERT(t);
++#if defined(WINPR_HAVE_TM_GMTOFF)
+ 	return -(LONG)(t->tm_gmtoff / 60l);
++#else
++	/* No tm_gmtoff (e.g. newlib): compare the instant with its UTC fields read as local time. */
++	struct tm local = *t;
++	const time_t now = mktime(&local);
++	struct tm utc = WINPR_C_ARRAY_INIT;
++	if ((now == (time_t)-1) || !gmtime_r(&now, &utc))
++		return 0;
++	utc.tm_isdst = local.tm_isdst;
++	const time_t asLocal = mktime(&utc);
++	if (asLocal == (time_t)-1)
++		return 0;
++	return -(LONG)(difftime(now, asLocal) / 60.0);
++#endif
++}
++
++static const char* get_tm_zone(const struct tm* t)
++{
++	WINPR_ASSERT(t);
++#if defined(WINPR_HAVE_TM_GMTOFF)
++	return t->tm_zone;
++#else
++	return tzname[(t->tm_isdst > 0) ? 1 : 0];
++#endif
+ }
+ 
+ static struct tm update_tm(const struct tm* start)
+@@ -806,11 +830,11 @@ DWORD GetDynamicTimeZoneInformation(PDYNAMIC_TIME_ZONE_INFORMATION pTimeZoneInfo
+ 	tzid = winpr_guess_time_zone();
+ 	if (!map_iana_id(tzid, pTimeZoneInformation))
+ 	{
+-		const size_t len = TimeZoneIanaAbbrevGet(local_time->tm_zone, nullptr, 0);
++		const size_t len = TimeZoneIanaAbbrevGet(get_tm_zone(local_time), nullptr, 0);
+ 		list = (const char**)calloc(len, sizeof(const char*));
+ 		if (!list)
+ 			goto out_error;
+-		const size_t size = TimeZoneIanaAbbrevGet(local_time->tm_zone, list, len);
++		const size_t size = TimeZoneIanaAbbrevGet(get_tm_zone(local_time), list, len);
+ 		for (size_t x = 0; x < size; x++)
+ 		{
+ 			const char* id = list[x];

@@ -24,6 +24,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake ninja-build
 
       - name: Build minimal FreeRDP/WinPR (desktop reference)
+        # bash for pipefail, so tee does not hide a failed build
+        shell: bash
         run: ./scripts/freerdp-reference-build.sh | tee freerdp-reference-report.txt
 
       - name: Upload report
