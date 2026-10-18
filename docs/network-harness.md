@@ -53,10 +53,10 @@ DNS uses the system resolver, which applies its own timeout; the harness cannot 
 
 Blocking mode (**L**) swaps the bounded connect for a plain blocking `connect()`. It is a cross-check: if blocking connects succeed where non-blocking ones fail, the harness is at fault rather than the network. Blocking mode has no timeout of ours and cannot be cancelled. On a New 3DS, a blocking connect to a filtered port or an unused address was still waiting after 3 minutes. The mode therefore always starts as non-blocking and is never saved, and the top screen warns while blocking mode is on.
 
-The non-blocking connect waits in 20 ms `poll` slices for `POLLIN` or `POLLOUT`. After each slice:
+The non-blocking connect waits in 20 ms `poll` slices for `POLLOUT`. After each slice:
 
 1. `connect()` is called again. `EISCONN` means connected, `EALREADY`/`EINPROGRESS` means still connecting, and anything else is the failure.
-2. A one-byte `recv(MSG_PEEK)` then runs. Any error other than `ENOTCONN`/`EALREADY`/`EINPROGRESS`/"would block" is the failure. "Would block" counts as connected only if `poll` also set `POLLOUT`, because a socket that is still connecting can return it too.
+2. If it is still reported as connecting but `poll` set `POLLOUT`, a one-byte `recv(MSG_PEEK)` decides. "Would block" means connected, `ENOTCONN` means still connecting, and any other error is the failure. The peek never runs on a socket that `poll` has not reported as writable.
 
 Three usual checks gave wrong answers on a New 3DS, so none of them is used to decide the outcome:
 
@@ -64,7 +64,9 @@ Three usual checks gave wrong answers on a New 3DS, so none of them is used to d
 - `poll` returned only at its timeout.
 - `getpeername()` succeeded on a socket the host had refused.
 - `SO_ERROR` repeats the result of the last socket call (e.g. `EISCONN` after a recheck) instead of the connection's error.
-- After a refusal, `connect()` kept answering `EALREADY` and `poll` (asked only for `POLLOUT`) reported nothing. 0.0.7 adds `POLLIN` and runs the peek on every slice to catch this.
+- After a refusal, `connect()` kept answering `EALREADY`, `poll` reported nothing, and a `recv` peek said "would block". The refusal does not show up anywhere on a non-blocking socket.
+
+**Known limitation:** in non-blocking mode a closed port is reported as `timed out (unreachable/filtered)` after `timeout_ms`, not as refused. Blocking mode does see the refusal, as `ECONNRESET`, but has no timeout.
 
 The 3DS reports a refused connect as `ECONNRESET`. The harness shows that as `refused/reset by host`.
 
@@ -90,7 +92,7 @@ Lines are appended to `sdmc:/3ds/3ds-rdp/diag.log` and flushed one at a time, so
 Each line starts with milliseconds since app start. Stage lines also carry newlib heap in use, peak heap in use for the session, and free linear memory. An illustrative excerpt (not captured from hardware):
 
 ```
-=== 3DS RDP 0.0.7 (T02 network harness) 2026-10-16 21:04:11, New 3DS ===
+=== 3DS RDP 0.0.8 (T02 network harness) 2026-10-16 21:04:11, New 3DS ===
 mem start heap 0K arena 0K linear free 28123K
 [      12] soc     ok       3 ms  heap 1024K peak 1024K linear 28123K  1024 KiB buffer
 [    9120] run: 10 x 192.168.1.20:3390 timeout 5000ms nonblocking
@@ -163,6 +165,14 @@ Second 0.0.4 session:
 | 192.168.1.251:3389 (unused) | `timed out` at 5000 ms, no stall |
 | 192.168.1.12:3390 (closed) | `timed out` at 5000 ms with `rev 0x00 recheck 120 (EALREADY) so_error -7` |
 
-The closed port should have been refused; blocking mode got `ECONNRESET` for it in 21 ms. 0.0.7 adds the checks above to try to catch it.
+The closed port should have been refused; blocking mode got `ECONNRESET` for it in 21 ms.
 
-Still to do on 0.0.7: the same four targets, plus a longer run.
+### 0.0.7, New 3DS, 2026-10-18 (non-blocking)
+
+0.0.7 also asked `poll` for `POLLIN` and peeked on every slice, to try to catch the refusal.
+
+- The closed port still timed out (`rev 0x00 recheck 120 peek 0`), so neither check sees the refusal.
+- The filtered and unused addresses timed out at 5 s as before.
+- The open port timed out on the first probe, then connected in 21–22 ms twice. The first probe was the only one where the connection was not up after the first slice, so it was the only one where the peek ran on a socket that was still connecting. The log cannot tell a network hiccup apart from the peek stalling the connect.
+
+0.0.8 restores the 0.0.6 connect logic. 0.0.7 caught nothing new and is a possible cause of the failure. The 0.0.6 results above therefore apply to 0.0.8.
