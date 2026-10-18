@@ -5,3 +5,5 @@
 /*.cia
 /*.map
 .DS_Store
+/.freerdp/
+__pycache__/
