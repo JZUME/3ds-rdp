@@ -9,6 +9,7 @@
 #include "diag/net_harness.h"
 #include "platform/net.h"
 #include "platform/platform.h"
+#include "rdp/rdp.h"
 
 #define HOST_MAX 64
 
@@ -169,7 +170,7 @@ void net_harness_draw(void)
 
 	printf("\x1b[21;2HA probe once     R run x%-3lu   B stop", (unsigned long)s_config.attempts);
 	printf("\x1b[22;2HX edit host      Y edit port  L connect mode");
-	printf("\x1b[23;2HSTART exit");
+	printf("\x1b[23;2HSELECT RDP probe%-14s START exit", rdp_probe_available() ? " (to TLS)" : " (not built)");
 	printf("\x1b[25;2Hlog  %s", DIAG_LOG_PATH);
 }
 
@@ -316,6 +317,21 @@ static void run_one(void)
 	} else if (s_run.done >= s_run.total) {
 		finish_run(false);
 	}
+}
+
+const char *net_harness_host(void)
+{
+	return s_config.host;
+}
+
+u16 net_harness_port(void)
+{
+	return s_config.port;
+}
+
+u32 net_harness_timeout_ms(void)
+{
+	return s_config.timeout_ms;
 }
 
 void net_harness_update(u32 keys_down, u32 keys_held)

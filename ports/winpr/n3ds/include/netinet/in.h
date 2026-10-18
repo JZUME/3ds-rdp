@@ -22,6 +22,10 @@
 #ifndef IPPROTO_IPV6
 #define IPPROTO_IPV6 41
 #endif
+/* FreeRDP's listener (server side, unused by the client) sets it. */
+#ifndef IPV6_V6ONLY
+#define IPV6_V6ONLY 27
+#endif
 
 struct in6_addr
 {

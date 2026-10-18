@@ -13,7 +13,10 @@ Mergeable string literals (.rodata.*.str1.1) cannot be attributed: ld folds
 them all into one input section. They are reported on a line of their own
 and left out of the FreeRDP/WinPR total.
 
-usage: freerdp-size-report.py <linker.map> <cmake-build-dir> [--objects]
+usage: freerdp-size-report.py <linker.map> <cmake-build-dir>... [--objects]
+
+Several build directories can be given when WinPR and FreeRDP were built
+separately (the 3DS cross-build); objects are named relative to each.
 
 Set READELF to use a cross readelf (e.g. arm-none-eabi-readelf).
 """
@@ -67,8 +70,11 @@ def resolve(objects, lib, member, section):
 	return f"{LIBS[lib]}/?"
 
 
-def main(map_path, build_dir, show_objects):
-	objects = scan_objects(build_dir)
+def main(map_path, build_dirs, show_objects):
+	objects = defaultdict(list)
+	for build_dir in build_dirs:
+		for key, found in scan_objects(build_dir).items():
+			objects[key].extend(found)
 	by_dir = defaultdict(int)
 	by_obj = defaultdict(int)
 	in_memory_map = False
@@ -126,6 +132,6 @@ def main(map_path, build_dir, show_objects):
 
 if __name__ == "__main__":
 	args = [a for a in sys.argv[1:] if a != "--objects"]
-	if len(args) != 2:
-		sys.exit(f"usage: {sys.argv[0]} <linker.map> <cmake-build-dir> [--objects]")
-	main(args[0], args[1], "--objects" in sys.argv[1:])
+	if len(args) < 2:
+		sys.exit(f"usage: {sys.argv[0]} <linker.map> <cmake-build-dir>... [--objects]")
+	main(args[0], args[1:], "--objects" in sys.argv[1:])

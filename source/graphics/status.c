@@ -4,6 +4,7 @@
 #include "app_version.h"
 #include "graphics/status.h"
 #include "platform/platform.h"
+#include "rdp/rdp.h"
 
 void graphics_draw_status(void)
 {
@@ -14,5 +15,5 @@ void graphics_draw_status(void)
 	printf("\x1b[6;2Htop screen  400 x 240");
 	printf("\x1b[7;2Hmodel       %s", platform_is_new_3ds() ? "New 3DS" : "Old 3DS");
 	printf("\x1b[9;2HDirect RDP client (NLA gate).");
-	printf("\x1b[10;2HFreeRDP is not vendored yet.");
+	printf("\x1b[10;2H%.48s", rdp_probe_backend());
 }
