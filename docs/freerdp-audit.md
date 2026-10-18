@@ -276,7 +276,8 @@ Done, including the hardware run; only the optional size work is open. See [free
 
 ### T06 onwards
 
-- [ ] Run the NLA, activation and classic-graphics experiments against a real NLA-required Windows host. The loopback test above does not count.
+- [ ] Run the NLA, activation and classic-graphics experiments against a real NLA-required Windows host. The loopback test above does not count. T06's client side is in place and passes its own loopback check ([nla-3ds.md](nla-3ds.md)); the hardware run is pending.
+- [x] Send no multitransport flags while multitransport is off (`FreeRDP_MultitransportFlags` = 0), or a server sends a multitransport request on a message channel the client never joined and the connection fails at capabilities exchange ([nla-3ds.md](nla-3ds.md#multitransport-flags)).
 - [ ] Re-check the OpenSSL algorithm trimming against the T14 host matrix before removing DH, 3DES or TLS 1.0/1.1.
 
 ## Open risks
