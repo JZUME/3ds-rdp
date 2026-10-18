@@ -67,6 +67,23 @@ The OpenSSL options in `OPENSSL_CONFIG_OPTIONS` (in `freerdp-pins.sh`) are:
 
 Still enabled: RSA, EC (P-256/384/521, X25519/X448), DH, AES, ChaCha20-Poly1305, 3DES, SHA-1/2/3, MD5 and HMAC. ChaCha20 is kept on purpose because the ARM11 has no AES instructions. DH and 3DES are kept for compatibility with older hosts until T14 shows they can go.
 
+## Authentication coverage
+
+Username-and-password logins are supported, and they are what NTLM provides. With NLA, the client runs CredSSP inside TLS. CredSSP carries an SPNEGO (Negotiate) token, and a client built without Kerberos offers NTLMv2 in it. NTLMv2 is a challenge-response proof of the account password; the password itself is not sent until NLA has succeeded. Then CredSSP sends the credentials to the host inside the TLS channel, so the host can log the session on without a second prompt. The loopback test below shows this ("Using direct NTLM" in the client log), and a wrong password fails in the NLA stage with its own error, `ERRCONNECT_LOGON_FAILURE`.
+
+Turning off Kerberos (`WITH_KRB5=OFF`) only removes the Kerberos option inside SPNEGO. It does not remove authentication.
+
+| Host | Expected path | Status |
+| --- | --- | --- |
+| Windows Pro / Enterprise / Server, local account | NLA → SPNEGO → NTLMv2 with the local user name and password | Standard Windows behaviour. Confirm on hardware in T06. |
+| Windows, Microsoft account | Same, signing in with the account's e-mail address and **password** (a Windows Hello PIN does not work over NLA) | Not tested yet (T06/T14). |
+| Windows, domain-joined | The host prefers Kerberos but accepts NTLMv2 unless domain policy restricts NTLM | Not tested yet. Kerberos-only domains stay deferred. |
+| GNOME Remote Desktop, desktop sharing (user session) | NLA only: GNOME's FreeRDP-based server turns RDP and TLS-only security off, turns NLA on, and checks the configured user name and password through a WinPR NTLM SAM file (`src/grd-session-rdp.c`, `src/grd-rdp-sam.c` at `19a3efcf`, 17 Oct 2026) | The loopback test used the same mechanism (FreeRDP server + NTLM SAM file). Confirm against a real GNOME host in T06. |
+| GNOME Remote Desktop, remote login (system daemon, GDM) | First connection as above. After the graphical login GNOME sends a **server redirection** and the client reconnects with **RDSTLS**, using the redirection credentials the server encrypted to the client. | FreeRDP's client switches RDSTLS on by itself for such a redirect (`rdp_client_redirect` in `libfreerdp/core/connection.c`), and `rdstls.c` and `redirection.c` are in the retained build. No build switch is needed. The 3DS client must allow the reconnect, which goes through the same `TCPConnect` and certificate callbacks. Not tested yet. |
+| Hosts without NLA (TLS-only or legacy RDP security, for example older xrdp) | Not offered: the [runtime settings](#runtime-settings-the-3ds-client-must-set) turn TLS-only and RDP security off for the go/no-go work | Could come back later as an explicit, warned option. It is not needed for Windows or GNOME. |
+
+**Long-term risk:** Microsoft has deprecated NTLM. NTLMv1 is already gone from current Windows releases, and Microsoft has said it intends to replace NTLM for local accounts with Kerberos-based mechanisms (IAKerb, local KDC). NTLMv2 still works for RDP on current Windows, but if a future release disables it by default, local-account logins would need Kerberos support that this profile leaves out. T14 should record the Windows builds tested and recheck this.
+
 ## Selected feature switches
 
 The authoritative list is [`cmake/freerdp-minimal.cmake`](../cmake/freerdp-minimal.cmake), loaded with `cmake -C`. In summary:
@@ -78,7 +95,7 @@ The authoritative list is [`cmake/freerdp-minimal.cmake`](../cmake/freerdp-minim
 | Server | `WITH_SERVER`, `WITH_SHADOW`, `WITH_PROXY` and their interfaces off | The project is client-only. |
 | Channels | `WITH_CHANNELS=OFF`, `WITH_CLIENT_CHANNELS=OFF` | No static or dynamic virtual channels in the first session. Clipboard (T15) is re-enabled individually later. |
 | Crypto | OpenSSL on; `WITH_MBEDTLS`/`WITH_LIBRESSL` off; `WITH_INTERNAL_MD4=ON`, `WITH_INTERNAL_RC4=ON` | See above. |
-| Authentication | `WITH_KRB5`, `WITH_AAD`, `WITH_PCSC`, `WITH_PKCS11`, smart-card emulation and `WITH_SSO_MIB` off; `WITH_JSON_DISABLED=ON` | NTLMv2 inside CredSSP/SPNEGO only. Kerberos-only sites are deferred. |
+| Authentication | `WITH_KRB5`, `WITH_AAD`, `WITH_PCSC`, `WITH_PKCS11`, smart-card emulation and `WITH_SSO_MIB` off; `WITH_JSON_DISABLED=ON` | Username/password logins through NTLMv2 inside CredSSP/SPNEGO (see [Authentication coverage](#authentication-coverage)). Kerberos-only sites are deferred. |
 | Graphics | FFmpeg, OpenH264, AV1, JPEG, swscale/cairo, YUV and OpenCL off; `WITH_SIMD=OFF` | Classic graphics only. The ARM11 has no NEON. |
 | Audio | All codecs and back-ends off | Audio is deferred. |
 | Host integration | CUPS, FUSE, uriparser, systemd, unwind/execinfo off; `WITH_UNICODE_BUILTIN=ON`, `WITH_TIMEZONE_COMPILED=ON`, timezone/keyboard files off | No ICU, no files under `/usr/share`. Without `WITH_UNICODE_BUILTIN`, WinPR requires ICU on Linux. |
@@ -150,6 +167,28 @@ Bytes retained after `--gc-sections` in the reference link (x86-64, `.text`/`.ro
 
 None of the lines marked **no** or **trim** can be turned off with a CMake switch in 3.32.2. Removing them means narrow upstream patches or link-time stubs, which belong in T05's deviation list. On the 3DS, they would only be worth roughly 400–500 KB. A 3DS client that never calls the command-line or `.rdp` parsers should lose most of `cmdline.c` and `file.c` under `--gc-sections` with no patching. Measure this in T05.
 
+## Required WinPR primitives (T04 scope)
+
+[T04](https://github.com/soup-bowl/3ds-rdp/issues/4) is scoped to "only the WinPR facilities required by #3". This is that list. It holds the WinPR functions that `libfreerdp3` and `libfreerdp-client3` call and that survive the `--gc-sections` reference link. There are 321 such symbols. They come from `nm` on the archives, intersected with the symbols in the linked `sfreerdp`. The same command can be rerun on the ARM build.
+
+Platform-facing functions, which need 3DS work:
+
+| T04 area | WinPR functions FreeRDP calls | 3DS note |
+| --- | --- | --- |
+| Time | `winpr_GetTickCount64`, `winpr_GetTickCount64NS`, `winpr_GetUnixTimeNS`, `Sleep`, `USleep`; `GetTimeZoneInformation`, `GetDynamicTimeZoneInformation`, `EnumDynamicTimeZoneInformation` (client info PDU) | libctru provides `clock_gettime` and `nanosleep`. Timezone needs a fixed or configured zone. |
+| Synchronisation | `CreateEventA`, `SetEvent`, `ResetEvent`, `WaitForSingleObject(Ex)`, `WaitForMultipleObjects(Ex)`, `CloseHandle`; `InitializeCriticalSection(AndSpinCount)`, `EnterCriticalSection`, `LeaveCriticalSection`, `DeleteCriticalSection`; `winpr_InitOnceExecuteOnce`; `InterlockedIncrement`/`Decrement`; `GetLastError`/`SetLastError` (thread-local) | The event and wait functions are the [highest-risk item](#unsupported-platform-assumptions-3ds). |
+| Threading | `CreateThread`, `ExitThread`, `GetCurrentProcessId` | pthreads through libctru. |
+| Thread pool | `winpr_CreateThreadpoolWork`, `winpr_SubmitThreadpoolWork`, `winpr_WaitForThreadpoolWorkCallbacks`, `winpr_CloseThreadpoolWork` | Only called from the RemoteFX, progressive and YUV codecs, which the 3DS client does not advertise. A stub is enough unless a later codec needs it. |
+| Sockets | `_socket`, `_connect`, `_send`, `_recv`, `_shutdown`, `closesocket`, `_ioctlsocket`; `WSACreateEvent`, `WSAEventSelect`, `WSAResetEvent`, `WSAGetLastError`, `WSASetLastError` | `WSAEventSelect` ties a socket to a waitable event, so it depends on the wait layer. The connect itself is replaced by the T02-based `TCPConnect` callback (T05). |
+| Entropy and crypto | `winpr_RAND`; `winpr_Digest*`, `winpr_HMAC*`, `winpr_RC4*`, `winpr_Cipher*`; `UuidCreate` and friends | Everything goes through OpenSSL, except RC4 and MD4, which are WinPR's own. Entropy needs the 3DS seed source. |
+| Filesystem and environment | `CreateFileW`, `ReadFile`, `WriteFile`, `winpr_fopen`; `GetKnownPath`, `GetKnownSubPath(V)`, `GetCombinedPath(V)`, `PathIsRelativeA`, `PathGetSeparatorA`, `winpr_PathFileExists`, `winpr_PathMakePath`, `winpr_DeleteFile`, `winpr_MoveFileEx`; `GetEnvironmentVariableA`; `GetComputerNameExA` (client name sent to the host) | Needed for the certificate store and config under `sdmc:/`. Set the computer name explicitly. |
+| Registry | `RegOpenKeyExA`, `RegQueryValueExA`, `RegCloseKey` (optional overrides in `settings.c`, `credssp_auth.c` and `rfx.c`) | WinPR reads a `.reg` file. If it is missing, the calls fail softly and defaults apply. Check this in T04. |
+| Dynamic loading | `LoadLibraryA`/`LoadLibraryX`, `GetProcAddress`, `FreeLibrary` (add-ins and an optional custom SSPI module) | Stub them. Nothing is loaded at run time on 3DS. |
+
+These are pulled in by code the 3DS client does not use, and only need to link: `NCrypt*` (smart-card logon), `WTSIsChildSessionsEnabled`/`WTSEnableChildSessions` and `GetOverlappedResult` (Windows child sessions), `SamOpen` (stored-hash login when no password is supplied), and `IsProcessorFeaturePresent(Ex)` (SIMD dispatch, which is off).
+
+Portable C that should build unchanged: `utils` (streams, collections, ASN.1, wlog, command line, SAM, print; 156 symbols), `crt` (UTF-8/UTF-16 conversion and safe string helpers; 36), `sspi` (NTLM, Negotiate, CredSSP plumbing; 12), and `nt` (status names).
+
 ## Excluded modules
 
 These are not built or linked in this profile.
@@ -210,7 +249,7 @@ These were found by collecting every system header that the retained objects inc
 - [ ] Install `3ds-dev` and record versions in [`toolchain.md`](toolchain.md). Add the devkitPro CMake toolchain (`/opt/devkitpro/cmake/3DS.cmake`).
 - [ ] Add a 3DS cache file that loads `cmake/freerdp-minimal.cmake` plus 3DS overrides (`WITH_SAMPLE=OFF`, `WITH_CLIENT=OFF`, and corrected `WINPR_HAVE_*` values).
 - [ ] Configure **WinPR alone first** (`cmake -S <freerdp>/winpr`, which has its own `project(WinPR)`), and record every probe result.
-- [ ] Work through the [platform assumptions](#unsupported-platform-assumptions-3ds) table in order. Wait/event objects come first, then semaphores, thread ids, `dlopen` stubs, the syslog/journald/serial/statvfs guards and `endian.h`.
+- [ ] Treat [Required WinPR primitives](#required-winpr-primitives-t04-scope) as the scope list, and work through the [platform assumptions](#unsupported-platform-assumptions-3ds) table in order. Wait/event objects come first, then semaphores, thread ids, `dlopen` stubs, the syslog/journald/serial/statvfs guards and `endian.h`.
 - [ ] Keep every change as a narrow patch under a dedicated directory, plus a deviation list (file, reason, upstreamable or not). Prefer a separate 3DS platform layer to edits inside upstream files.
 - [ ] Build a small `.3dsx` test that exercises `CreateEvent`/`SetEvent`/`WaitForMultipleObjects` (with a socket and an event), `CreateThread`/join, mutexes, critical sections, semaphores, timers, `GetTickCount64`, `winpr_RAND`, file I/O on `sdmc:` and `WLog`. Run it repeatedly on hardware and watch for handle or memory growth. Include a wake-latency test: wait on a connected socket while the host sends data at known times, and log how long `WaitForMultipleObjects` takes to return. `scripts/tcp-endpoint.py` only accepts and closes, so it needs a send mode or a separate endpoint for this.
 
@@ -233,4 +272,5 @@ These were found by collecting every system header that the retained objects inc
 - **Wait/event model:** this is the biggest unknown for T04. If WinPR's fd-based waits cannot be mapped cheaply onto the 3DS, the port needs a larger platform layer than "narrowly scoped patches". T02's finding that `poll` does not wake early while connecting makes this more likely; T04 has to measure it on connected sockets.
 - **Binary size and heap on Old 3DS:** these are unknown until the ARM build exists. The x86-64 figures (about 1.5 MB FreeRDP/WinPR plus 2.0 MB OpenSSL) are only proportions.
 - **Classic graphics:** FreeRDP's sample server sends RemoteFX only, so the classic bitmap and order path has not been exercised by this audit.
+- **NTLM deprecation on Windows:** local-account and GNOME logins rely on NTLMv2. If a future Windows release turns NTLM off by default, Kerberos support (IAKerb, local KDC) would be needed. See [Authentication coverage](#authentication-coverage).
 - **Upstream cadence:** FreeRDP 3.x patch releases often contain security fixes. Re-pin deliberately (scripts, profile, this document) rather than tracking `master`.
