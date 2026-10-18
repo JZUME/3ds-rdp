@@ -13,7 +13,10 @@
  */
 
 #define DIAG_DIR "sdmc:/3ds/3ds-rdp"
+/* Test binaries define their own log file so they never mix with the app's. */
+#ifndef DIAG_LOG_PATH
 #define DIAG_LOG_PATH DIAG_DIR "/diag.log"
+#endif
 
 typedef struct {
 	u32 heap_used;   /* bytes allocated from the newlib heap */

@@ -9,6 +9,9 @@ apart by the sections they define.
 
 Build with -ffunction-sections -fdata-sections and without LTO, otherwise
 everything is attributed to the LTO partitions instead of real objects.
+Mergeable string literals (.rodata.*.str1.1) cannot be attributed: ld folds
+them all into one input section. They are reported on a line of their own
+and left out of the FreeRDP/WinPR total.
 
 usage: freerdp-size-report.py <linker.map> <cmake-build-dir> [--objects]
 
@@ -28,6 +31,8 @@ SECTION = re.compile(r"^ (\.\S+)$")
 WRAPPED = re.compile(r"^\s+0x[0-9a-f]+\s+0x([0-9a-f]+)\s+(\S+)$")
 OBJDIR = re.compile(r"/CMakeFiles/[^/]+\.dir/")
 ARCHIVE = re.compile(r"([^/(]+\.a)\([^)]+\)$")
+MERGED = re.compile(r"\.str\d*\.\d+$")
+MERGED_KEY = "(merged string literals, all objects)"
 
 
 def scan_objects(build_dir):
@@ -36,7 +41,8 @@ def scan_objects(build_dir):
 	objects = defaultdict(list)
 	for root, _, files in os.walk(build_dir):
 		for name in files:
-			if not name.endswith(".c.o"):
+			# foo.c.o from desktop CMake, foo.o from devkitPro's platform files
+			if not name.endswith(".o"):
 				continue
 			path = os.path.join(root, name)
 			rel = os.path.relpath(path, build_dir)
@@ -90,6 +96,12 @@ def main(map_path, build_dir, show_objects):
 			pending = None
 			if not section.startswith(ALLOC):
 				continue
+			if MERGED.search(section):
+				# ld merges the string literals of every object into the first
+				# such input section, so the size says nothing about this one.
+				by_dir[MERGED_KEY] += int(size, 16)
+				by_obj[MERGED_KEY] += int(size, 16)
+				continue
 			member = MEMBER.search(obj)
 			if not member:
 				# Other static archives (libcrypto.a, libssl.a, libc.a...) are
@@ -105,7 +117,7 @@ def main(map_path, build_dir, show_objects):
 			by_obj[f"{src_dir}/{name[:-2]}"] += int(size, 16)
 
 	rows = by_obj if show_objects else by_dir
-	total = sum(n for k, n in by_dir.items() if not k.endswith(".a"))
+	total = sum(n for k, n in by_dir.items() if not k.endswith(".a") and k != MERGED_KEY)
 	width = max(len(k) for k in rows) + 2
 	for key, n in sorted(rows.items(), key=lambda kv: -kv[1]):
 		print(f"{key:<{width}}{n:>9}")
