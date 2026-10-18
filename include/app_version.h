@@ -2,7 +2,7 @@
 #define APP_VERSION_H
 
 #define APP_NAME "3DS RDP"
-#define APP_VERSION "0.0.6"
+#define APP_VERSION "0.0.7"
 #define APP_MILESTONE "T02 network harness"
 
 #endif

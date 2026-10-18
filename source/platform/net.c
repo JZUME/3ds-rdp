@@ -216,6 +216,12 @@ static void note_slow(const char *call, u64 start)
 	errno = saved;
 }
 
+/* recv()/connect() results that mean "no verdict yet" while connecting. */
+static bool is_pending(int err)
+{
+	return err == 0 || err == ENOTCONN || err == EALREADY || err == EINPROGRESS;
+}
+
 /*
  * Peek at a socket whose connect() is still reported as pending. Returns 0
  * if it is connected (no data yet, data waiting or an orderly close),
@@ -252,8 +258,9 @@ static int try_connect(int fd, const struct sockaddr_in *addr)
  * poll slice:
  *   1. connect() again: EISCONN means connected, EALREADY/EINPROGRESS means
  *      pending, anything else is the failure.
- *   2. If still pending but poll reported POLLOUT, peek with recv(): that
- *      separates connected, still connecting and failed.
+ *   2. Peek with recv(). A hard error is the failure: the 3DS kept answering
+ *      EALREADY and reporting no poll events for a refused connect. "Would
+ *      block" only counts as connected when poll also reported POLLOUT.
  * wait, if set, is called after every slice and can cancel (ECANCELED).
  */
 static int connect_bounded(int fd, const struct sockaddr_in *addr, u32 timeout_ms, net_wait_fn wait,
@@ -280,7 +287,8 @@ static int connect_bounded(int fd, const struct sockaddr_in *addr, u32 timeout_m
 		int rc;
 
 		pfd.fd = fd;
-		pfd.events = POLLOUT;
+		/* POLLIN too: a refused socket may only show as readable. */
+		pfd.events = POLLIN | POLLOUT;
 		pfd.revents = 0;
 
 		rc = poll(&pfd, 1, (int)(left < CONNECT_POLL_SLICE_MS ? left : CONNECT_POLL_SLICE_MS));
@@ -304,13 +312,15 @@ static int connect_bounded(int fd, const struct sockaddr_in *addr, u32 timeout_m
 			break;
 		}
 
-		if (pfd.revents & POLLOUT) {
-			result = peek_state(fd);
-			trace->peek = result;
-			if (result != ENOTCONN) {
-				trace->by = "peek";
-				break;
-			}
+		result = peek_state(fd);
+		trace->peek = result;
+		if (result == 0 && (pfd.revents & POLLOUT)) {
+			trace->by = "peek";
+			break;
+		}
+		if (!is_pending(result)) {
+			trace->by = "peek";
+			break;
 		}
 
 		if (diag_now_ms() >= deadline) {
