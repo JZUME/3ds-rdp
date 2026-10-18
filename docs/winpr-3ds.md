@@ -209,21 +209,21 @@ Round 1 is a warm-up for growth purposes: WinPR, WLog and OpenSSL allocate their
 4. Press **A** once and check the bottom screen for `FAIL` lines.
 5. Press **R** for the 20-round run and wait for the `repeat` line.
 6. Press **Y** to change the poll slice and repeat **A**, at least for 1 ms and 50 ms, to see how `sockwait` and `echo` follow the slice.
-7. Exit with **START** and copy `winpr-test.log` and `winpr-wlog.log` from `sdmc:/3ds/3ds-rdp/`. Record the results below, for each model tested.
+7. Exit with **START** and copy `winpr-test.log` and `winpr-wlog.log` from `sdmc:/3ds/3ds-rdp/`. Record the results below.
 
 The logs contain no credentials: the test never asks for any.
 
 ## Hardware results
 
-**Pending.** Nothing in this document has been run on a 3DS yet.
+**Pending.** Nothing in this document has been run on a 3DS yet. Testing is on a New Nintendo 2DS XL (New family: same CPU, memory and system services as the New 3DS). There is no Old-family console available, so Old 3DS/2DS results stay open, as the technical basis already treats Old-model support as a separate goal.
 
-| Item | New 3DS | Old 3DS |
-| --- | --- | --- |
-| All tests pass (slice 10 ms) | | |
-| `wake`: SetEvent → wake, avg / max | | |
-| `sockwait`: idle wait duration, SetEvent → wake | | |
-| `echo`: poll vs WinPR round trip, min / avg / max | | |
-| Does SOC `poll()` return early on readable data? | | |
-| `repeat`: heap round 2 → 20, fds left | | |
-| `entropy`: PS or SSLC used, any failure | | |
-| Chosen default poll slice | | |
+| Item | New 2DS XL |
+| --- | --- |
+| All tests pass (slice 10 ms) | |
+| `wake`: SetEvent → wake, avg / max | |
+| `sockwait`: idle wait duration, SetEvent → wake | |
+| `echo`: poll vs WinPR round trip, min / avg / max | |
+| Does SOC `poll()` return early on readable data? | |
+| `repeat`: heap round 2 → 20, fds left | |
+| `entropy`: services available (`ps`, `sslc`), any failure | |
+| Chosen default poll slice | |

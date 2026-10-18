@@ -480,6 +480,24 @@ static bool test_init_once(char *detail, size_t size)
 
 /* --- entropy and crypto ----------------------------------------------------- */
 
+/* Which system service can supply entropy (n3ds_entropy.c tries PS, then SSLC). */
+static const char *entropy_services(void)
+{
+	BYTE probe[16];
+	bool ps = false;
+	bool sslc = false;
+
+	if (R_SUCCEEDED(psInit())) {
+		ps = R_SUCCEEDED(PS_GenerateRandomBytes(probe, sizeof(probe)));
+		psExit();
+	}
+	if (R_SUCCEEDED(sslcInit(0))) {
+		sslc = R_SUCCEEDED(sslcGenerateRandomData(probe, sizeof(probe)));
+		sslcExit();
+	}
+	return ps ? (sslc ? "ps+sslc" : "ps") : (sslc ? "sslc only" : "NONE");
+}
+
 static bool test_entropy(char *detail, size_t size)
 {
 	BYTE direct[32] = { 0 };
@@ -491,8 +509,8 @@ static bool test_entropy(char *detail, size_t size)
 	int rb = winpr_RAND(b, sizeof(b));
 	int status = RAND_status();
 
-	snprintf(detail, size, "getentropy %d, winpr_RAND %d/%d, RAND_status %d, %02x%02x%02x%02x..",
-		got, ra, rb, status, a[0], a[1], a[2], a[3]);
+	snprintf(detail, size, "%s, getentropy %d, winpr_RAND %d/%d, RAND_status %d, %02x%02x%02x%02x..",
+		entropy_services(), got, ra, rb, status, a[0], a[1], a[2], a[3]);
 
 	return got == 0 && ra == 0 && rb == 0 && status == 1 && memcmp(direct, zero, sizeof(zero)) != 0 &&
 		memcmp(a, zero, sizeof(zero)) != 0 && memcmp(a, b, sizeof(a)) != 0;
