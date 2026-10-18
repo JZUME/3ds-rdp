@@ -127,9 +127,10 @@ const char *net_error_text(const net_result *result)
 }
 
 typedef struct {
-	int poll_rc;
-	int revents;
-	int so_error; /* raw 3DS stack value, not a newlib errno */
+	int polls;    /* poll slices waited */
+	int revents;  /* last revents, raw 3DS flags */
+	int recheck;  /* errno from the last connect() recheck, 0 if none */
+	int so_error; /* raw 3DS stack value, logged only */
 } connect_trace;
 
 static u32 since(u64 start)
@@ -191,32 +192,31 @@ static bool resolve(const char *host, u16 port, struct sockaddr_in *addr, net_re
 	return true;
 }
 
-/*
- * libctru's mapping from 3DS stack error numbers to newlib errno values. It is
- * not in the public headers, but every libctru socket call goes through it.
- * Returns a negative errno, or -10000 - n for numbers it does not know.
- */
-s32 _net_convert_error(s32 sock_retval);
+/* Wait in short slices: on hardware poll did not wake when a connect completed. */
+#define CONNECT_POLL_SLICE_MS 20
 
-/* SO_ERROR is not converted by libctru; map it the same way connect() is. */
-static int so_error_to_errno(int raw)
+static bool is_connected(int fd)
 {
-	s32 converted = _net_convert_error(raw < 0 ? raw : -raw);
-	return converted < 0 ? -converted : converted;
+	struct sockaddr_in peer;
+	socklen_t len = sizeof(peer);
+
+	return getpeername(fd, (struct sockaddr *)&peer, &len) == 0;
 }
 
 /*
  * Non-blocking connect bounded by timeout_ms. Returns 0 or an errno value.
  *
- * Reading SO_ERROR clears it, so a pending error is taken from there (in 3DS
- * numbering, converted above) and connect() is only called again to confirm
- * success (EISCONN) when no error is pending.
+ * On a New 3DS, SO_ERROR still read EINPROGRESS after the connection was up
+ * and poll only returned at its timeout, so neither decides the outcome.
+ * Completion is getpeername() succeeding (or connect() returning EISCONN);
+ * failure is connect() returning anything other than "still connecting".
  */
 static int connect_bounded(int fd, const struct sockaddr_in *addr, u32 timeout_ms, connect_trace *trace)
 {
 	const struct sockaddr *sa = (const struct sockaddr *)addr;
 	u64 deadline = diag_now_ms() + timeout_ms;
 	int flags = fcntl(fd, F_GETFL, 0);
+	int result;
 
 	if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
 		return errno;
@@ -231,46 +231,47 @@ static int connect_bounded(int fd, const struct sockaddr_in *addr, u32 timeout_m
 
 	for (;;) {
 		struct pollfd pfd;
-		socklen_t len = sizeof(trace->so_error);
 		u64 now = diag_now_ms();
-		int rc;
-
-		if (now >= deadline) {
-			/* Last check in case the stack connected without signalling poll. */
-			if (connect(fd, sa, sizeof(*addr)) == 0 || errno == EISCONN) {
-				return 0;
-			}
-			return ETIMEDOUT;
-		}
+		u64 left = deadline > now ? deadline - now : 0;
 
 		pfd.fd = fd;
 		pfd.events = POLLOUT;
 		pfd.revents = 0;
 
-		rc = poll(&pfd, 1, (int)(deadline - now));
-		trace->poll_rc = rc;
+		if (poll(&pfd, 1, (int)(left < CONNECT_POLL_SLICE_MS ? left : CONNECT_POLL_SLICE_MS)) < 0) {
+			result = errno;
+			break;
+		}
+		trace->polls++;
 		trace->revents = pfd.revents;
-		if (rc < 0) {
-			return errno;
-		}
-		if (rc == 0) {
-			continue;
-		}
 
-		if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &trace->so_error, &len) == 0 && trace->so_error != 0) {
-			return so_error_to_errno(trace->so_error);
+		if (is_connected(fd)) {
+			result = 0;
+			break;
 		}
 
 		if (connect(fd, sa, sizeof(*addr)) == 0 || errno == EISCONN) {
-			return 0;
+			trace->recheck = EISCONN;
+			result = 0;
+			break;
 		}
+		trace->recheck = errno;
 		if (errno != EALREADY && errno != EINPROGRESS) {
-			return errno;
+			result = errno;
+			break;
 		}
 
-		/* poll reported the socket but it is still connecting; do not spin. */
-		svcSleepThread(10 * 1000000LL);
+		if (diag_now_ms() >= deadline) {
+			result = ETIMEDOUT;
+			break;
+		}
 	}
+
+	{
+		socklen_t len = sizeof(trace->so_error);
+		getsockopt(fd, SOL_SOCKET, SO_ERROR, &trace->so_error, &len);
+	}
+	return result;
 }
 
 static int connect_blocking(int fd, const struct sockaddr_in *addr)
@@ -286,8 +287,8 @@ bool net_tcp_probe(const char *host, u16 port, u32 timeout_ms, bool blocking, ne
 	u64 total_start = diag_now_ms();
 	u64 start;
 	struct sockaddr_in addr;
-	connect_trace trace = { 0, 0, 0 };
-	char raw[48];
+	connect_trace trace = { 0, 0, 0, 0 };
+	char raw[64];
 	int fd;
 	int err;
 
@@ -315,8 +316,8 @@ bool net_tcp_probe(const char *host, u16 port, u32 timeout_ms, bool blocking, ne
 	if (blocking) {
 		snprintf(raw, sizeof(raw), "blocking");
 	} else {
-		snprintf(raw, sizeof(raw), "poll %d rev 0x%02x so_error %d", trace.poll_rc, trace.revents,
-			trace.so_error);
+		snprintf(raw, sizeof(raw), "polls %d rev 0x%02x recheck %d so_error %d", trace.polls, trace.revents,
+			trace.recheck, trace.so_error);
 	}
 	if (err != 0) {
 		out->ok = false;
