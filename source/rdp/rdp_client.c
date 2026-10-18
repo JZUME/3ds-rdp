@@ -98,6 +98,20 @@ const char *rdp_backend_version(void)
 	return text;
 }
 
+/*
+ * Heap checkpoints around context creation and connect. Hardware run 2
+ * showed about 17 MB in use before TCP on the 3DS, against about 7 MB for
+ * the same steps on Linux; these lines show where it is allocated.
+ */
+static void log_heap(const char *where)
+{
+	diag_mem mem;
+
+	diag_mem_sample(&mem);
+	diag_logf("rdp heap %s: %luK, arena %luK", where, (unsigned long)(mem.heap_used / 1024),
+		(unsigned long)(mem.heap_arena / 1024));
+}
+
 /* --- Stage bookkeeping -------------------------------------------------- */
 
 static void set_note(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
@@ -380,6 +394,7 @@ static void rdp_state_changed(void *context, const StateChangedEventArgs *e)
 static BOOL rdp_pre_connect(freerdp *instance)
 {
 	(void)instance;
+	log_heap("at pre-connect");
 	return TRUE;
 }
 
@@ -564,6 +579,7 @@ static DWORD WINAPI rdp_thread(LPVOID arg)
 	}
 
 	freerdp_disconnect(instance);
+	log_heap("after disconnect");
 
 	ok = connected && error == FREERDP_ERROR_SUCCESS;
 
@@ -637,10 +653,12 @@ bool rdp_start(const rdp_target *target)
 	}
 
 	rdp_client_entry(&entry);
+	log_heap("before context");
 	s_context = freerdp_client_context_new(&entry);
 	if (s_context == NULL) {
 		return fail_setup("freerdp_client_context_new failed");
 	}
+	log_heap("after context");
 
 	if (!apply_settings(s_context->settings, target)) {
 		rdp_finish();
@@ -677,6 +695,7 @@ bool rdp_start(const rdp_target *target)
 		rdp_finish();
 		return fail_setup("CreateThread failed");
 	}
+	log_heap("after thread start");
 	return true;
 }
 

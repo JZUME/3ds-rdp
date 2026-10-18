@@ -1,6 +1,6 @@
 # FreeRDP core on 3DS (T05)
 
-**Status:** The FreeRDP core (`libfreerdp3`), the client library (`libfreerdp-client3`), WinPR and OpenSSL cross-compile with devkitARM and link into `3ds-rdp.3dsx`. The app has a client entry point, a `TCPConnect` callback built on the T02 connect, an explicit certificate decision and a connection thread. It runs a probe through TCP → X.224 → TLS → NLA and stops when NLA asks for credentials (T06). The same backend source was run on Linux against a FreeRDP NLA server on loopback ([below](#desktop-loopback-check)). **It has not run on a 3DS or against a Windows host yet**: [hardware results](#hardware-results) are open.
+**Status:** The FreeRDP core (`libfreerdp3`), the client library (`libfreerdp-client3`), WinPR and OpenSSL cross-compile with devkitARM and link into `3ds-rdp.3dsx`. The app has a client entry point, a `TCPConnect` callback built on the T02 connect, an explicit certificate decision and a connection thread. It runs a probe through TCP → X.224 → TLS → NLA and stops when NLA asks for credentials (T06). The same backend source was run on Linux against a FreeRDP NLA server on loopback ([below](#desktop-loopback-check)). **On a New 3DS it reached `nla` against GNOME Remote Desktop**; a Windows host and a heap question are still open ([hardware results](#hardware-results)).
 **Date:** 18 October 2026
 **Issue:** [T05](https://github.com/soup-bowl/3ds-rdp/issues/5)
 **Scope:** The minimal FreeRDP client core and its TLS backend in the 3DS build, the client entry point and the callbacks needed to reach server negotiation. Channels and video codecs are excluded, as in the [T03 profile](freerdp-audit.md#selected-feature-switches). Credentials and NLA are T06, the session and graphics T07.
@@ -194,24 +194,34 @@ The logs contain no credentials: T05 never asks for any. `rdp-wlog.log` holds Fr
 - **Fix:** `rdp_start()` sets `HOME` to `/3ds/3ds-rdp` when it is unset, before creating the context. `ConfigPath` is still set explicitly. On Linux with `HOME` and `XDG_CONFIG_HOME` unset, accept, reject and abort-at-prompt now behave as in the loopback table.
 - **Good news from the run:** WinPR's WLog file appender, the probe UI, the summary and the cleanup all worked. Heap was 1,043K → 1,046K after the first context attempt and stayed at 1,046K across the next two, so failed setups do not leak.
 
-**Run 2: open** (needs a build with the fix). To record per console and host:
+**Run 2** (New 3DS, 18 October 2026, CI build with the `HOME` fix, `.3dsx` 3,379,364 bytes). The host at 192.168.1.12 is **GNOME Remote Desktop** (certificate CN `GNOME`), not Windows. **Result: reached `nla`** (TCP through the 3DS callback, X.224 with NLA accepted, TLS handshake and certificate decision), then stopped as designed with `ERRCONNECT_CONNECT_CANCELLED`, "NLA wants credentials".
 
 | Item | Result |
 | --- | --- |
-| Console, Windows edition and build | open |
-| Furthest stage and error | open |
-| Time per stage (`tcp`, `x224`, `tls`) | open |
-| Heap start / sampled peak / end / after free; arena | open |
-| `.3dsx` size | 3,378,468 bytes (build figure above) |
-| Certificate prompt: fingerprint and flags shown correctly | open |
-| Abort during `x224`/`tls` | open |
-| Heap after repeated probes | open |
+| Console and host | New 3DS; GNOME Remote Desktop (edition not recorded) |
+| Furthest stage and error | `nla`, `ERRCONNECT_CONNECT_CANCELLED` (expected end for T05) |
+| `setup` / `tcp` / `x224` | 303 / 79 / 36 ms. The TCP connect itself took 22 ms. |
+| `tls` | 5,401 ms, of which about 570 ms is the handshake up to the prompt and 4,820 ms the user reading it |
+| Certificate prompt | CN, subject, issuer, SHA-256 fingerprint, self-signed and name-mismatch shown and logged correctly; accepted for this connection |
+| Heap | start 1,043K; **18,797K at `tcp`**; sampled peak 19,017K; 8,326K after disconnect; 1,289K after the context was freed. Arena 19,051K. |
+| Repeated probes | Two more probes (to 192.168.1.64, which timed out in `tcp`: nothing listening there) started and ended at 1,289K. The +246K after the first probe is one-time global state (OpenSSL, WLog), not a per-connection leak. |
+| Timeout path | `tcp` FAIL after 5,000 ms with "timed out: unreachable, filtered or closed port", as designed |
+| `.3dsx` size | 3,379,364 bytes |
+| Not tried | **B** at the prompt and **B** while connecting. The loopback check covers both. |
 
-If the run does not reach `nla`, the stage, error name and `rdp-wlog.log` are the blocker record the issue asks for.
+Findings:
+
+- **Heap before TCP is about 17.7 MB on the 3DS.** About 7 MB of it stays with the context until it is freed (8,326K → 1,289K). On Linux the same context is also about 7 MB: FreeRDP allocates its bulk compression contexts up front (two XCRUSH contexts of 2.6 MB each, two NCRUSH of 325 KB and four MPPC of 128 KB). The other **~10.5 MB is allocated before TCP and freed at disconnect on the 3DS only**. On Linux, `freerdp_connect()` allocates just 195 KB in that window, so it is something platform-specific, possibly the connection thread's setup in libctru. The probe now logs `rdp heap` checkpoints before and after context creation, after the thread starts, at pre-connect and after disconnect, so the next run shows where it goes. The New 3DS has room for it. The Old 3DS budget question in the [audit](freerdp-audit.md#open-risks) depends on it, and the bulk contexts are a candidate for trimming (compression is not even negotiated until later).
+- **`SO_RCVBUF` and `SO_KEEPALIVE` are rejected by the SOC service.** Both are logged and ignored; neither stopped the connection.
+- **`x509_utils_from_pem: BIO_new failed` and "REMOTE HOST IDENTIFICATION HAS CHANGED"** in `rdp-wlog.log` are harmless. FreeRDP looks for a stored certificate (`/3ds/3ds-rdp/server/<host>_<port>.pem`), finds none because T05 stores nothing, and prints its misleading changed-key block, as the [audit](freerdp-audit.md#runtime-settings-the-3ds-client-must-set) noted. The prompt correctly says "not trusted", not "changed".
+- **`OpenSSL LEGACY provider failed to load`** is expected: MD4 and RC4 come from WinPR ([audit](freerdp-audit.md#tlscrypto-backend)).
+
+**Still open:** a stock **Windows** host (the technical basis's go/no-go target), and the heap checkpoints above.
 
 ## Open items
 
-- **Hardware run** against a Windows host (above). This is what closes T05.
+- **Windows host.** The 3DS has reached `nla` on GNOME Remote Desktop; repeat against an NLA-required Windows host.
+- **Heap before TCP** (~10.5 MB more on the 3DS than on Linux), and whether the bulk compression contexts (~7 MB) can be created later or smaller.
 - **Thread stack use.** 256 KiB is a guess with margin. Measure it, for example by filling the stack with a pattern.
 - **SOC calls from two threads.** The main thread makes no socket calls while the probe runs, so this is still unmeasured ([T04 limitations](winpr-3ds.md#limitations-and-missing-apis)).
 - **CA bundle.** None is shipped, so trusted certificates also reach the prompt. Decide in T13.
