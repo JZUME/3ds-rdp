@@ -11,6 +11,7 @@ The `.3dsx` contains a TCP probe used to check 3DS networking before FreeRDP is 
 | **B** | Stop a run after the current probe |
 | **X** | Edit host (software keyboard) |
 | **Y** | Edit port (number pad) |
+| **L** | Toggle connect mode (non-blocking / blocking) |
 | **START** | Exit |
 
 The top screen shows the configuration, the last result and run progress. The bottom screen shows the log as it is written.
@@ -24,6 +25,7 @@ host=192.168.1.20
 port=3390
 timeout_ms=5000
 attempts=10
+connect_mode=nonblocking
 ```
 
 | Key | Default | Range |
@@ -32,6 +34,7 @@ attempts=10
 | `port` | `3389` | 1–65535 |
 | `timeout_ms` | `5000` | 500–30000, connect stage only |
 | `attempts` | `10` | 1–100, used by **R** |
+| `connect_mode` | `nonblocking` | `nonblocking` or `blocking` |
 
 No credentials belong in this file, and the harness never asks for or logs any.
 
@@ -48,7 +51,11 @@ Each probe reports these stages in order and stops at the first failure. The soc
 | `connect` | non-blocking `connect` + `poll` up to `timeout_ms` | `refused (nothing listening)`, `timed out (unreachable/filtered)` |
 | `close` | `shutdown` + `close` | close error |
 
-DNS uses the system resolver, which applies its own timeout; the harness cannot shorten it. Every other stage is bounded.
+DNS uses the system resolver, which applies its own timeout; the harness cannot shorten it. Every other stage is bounded in the default non-blocking mode.
+
+`connect_mode=blocking` swaps the bounded connect for a plain blocking `connect()`, limited only by the 3DS stack's own TCP timeout. It is a cross-check: if blocking connects succeed where non-blocking ones fail, the harness is at fault rather than the network.
+
+The connect line ends with raw values in brackets, e.g. `[poll 1 rev 0x10 so_error 0]`: the `poll` return code, `revents` and the `SO_ERROR` value. libctru does not convert `revents` or `SO_ERROR` from the 3DS stack's own numbering, so these are recorded as-is for debugging; the error text before them is already converted.
 
 ## Log
 
@@ -57,14 +64,14 @@ Lines are appended to `sdmc:/3ds/3ds-rdp/diag.log` and flushed one at a time, so
 Each line starts with milliseconds since app start. Stage lines also carry newlib heap in use, peak heap in use for the session, and free linear memory. An illustrative excerpt (not captured from hardware):
 
 ```
-=== 3DS RDP 0.0.2 (T02 network harness) 2026-10-16 21:04:11, New 3DS ===
+=== 3DS RDP 0.0.3 (T02 network harness) 2026-10-16 21:04:11, New 3DS ===
 mem start heap 0K arena 0K linear free 28123K
 [      12] soc     ok       3 ms  heap 1024K peak 1024K linear 28123K  1024 KiB buffer
-[    9120] run: 10 x 192.168.1.20:3390 timeout 5000ms
+[    9120] run: 10 x 192.168.1.20:3390 timeout 5000ms nonblocking
 [    9121] #1 192.168.1.20:3390
 [    9123] wifi    ok       1 ms  heap 1024K peak 1024K linear 28123K  local 192.168.1.42
 [    9131] dns     ok       8 ms  heap 1024K peak 1025K linear 28123K  192.168.1.20
-[    9140] connect ok       9 ms  heap 1024K peak 1025K linear 28123K  192.168.1.20:3390
+[    9140] connect ok       9 ms  heap 1024K peak 1025K linear 28123K  192.168.1.20:3390 [poll 1 rev 0x10 so_error 0]
 [    9141] close   ok       0 ms  heap 1024K peak 1025K linear 28123K  fd 3
 ...
 [    9300] run done: 10/10 ok
@@ -95,4 +102,13 @@ A firewall that drops rather than rejects packets looks like the unreachable cas
 
 ## Hardware verification
 
-**Pending.** The probe logic was exercised on Linux against open, refused, timed-out and unknown-name endpoints, and the `.3dsx` builds in CI. It has not yet been run on a 3DS. Record results here (model, firmware, each case above, the `soc` heap figure and a repeated-run summary) once it has.
+Record results here: model, firmware, each case above, the `soc` heap figure and a repeated-run summary.
+
+### 0.0.2, New 3DS, 2026-10-18
+
+- `soc` started in 2 ms. Heap use was 1041K with the 1 MiB socket buffer, and linear free was 31193K. Heap returned to 17K at exit.
+- Wi-Fi and DNS stages passed. The console's address was 192.168.1.68.
+- Every connect to 192.168.1.64:3389 and 192.168.1.12:3389 (both RDP hosts) failed. A 10-attempt run completed in 46.8 s with no hang and no heap growth. Most failures took 5 s, and some took 1.5–4.9 s.
+- 0.0.2 logged most of these failures with blank error text. libctru returns `SO_ERROR` in 3DS numbering, and 0.0.2 printed it as a newlib errno. Fixed in 0.0.3, which also logs the raw values.
+
+Still to do: a successful connect to `scripts/tcp-endpoint.py`, a closed-port case, and a run in `blocking` mode.
