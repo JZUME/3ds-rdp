@@ -33,7 +33,7 @@ include $(DEVKITARM)/3ds_rules
 #---------------------------------------------------------------------------------
 TARGET		:=	3ds-rdp
 BUILD		:=	build
-SOURCES		:=	source source/platform source/graphics source/ui source/rdp
+SOURCES		:=	source source/platform source/graphics source/diag source/ui source/rdp
 DATA		:=	data
 INCLUDES	:=	include
 GRAPHICS	:=	gfx

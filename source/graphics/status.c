@@ -15,8 +15,4 @@ void graphics_draw_status(void)
 	printf("\x1b[7;2Hmodel       %s", platform_is_new_3ds() ? "New 3DS" : "Old 3DS");
 	printf("\x1b[9;2HDirect RDP client (NLA gate).");
 	printf("\x1b[10;2HFreeRDP is not vendored yet.");
-
-	platform_select_bottom();
-	printf("\x1b[2;2H3DS RDP");
-	printf("\x1b[4;2HPress START to exit.");
 }

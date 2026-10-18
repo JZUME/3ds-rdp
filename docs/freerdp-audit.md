@@ -1,7 +1,7 @@
 # FreeRDP/WinPR build audit (T03)
 
 **Status:** Audit and native desktop reference build done; **no 3DS build exists.** Nothing here claims FreeRDP runs on a 3DS. The 3DS work starts in T04 (WinPR) and T05 (FreeRDP core and TLS).
-**Audit date:** 16 October 2026
+**Audit date:** 16 October 2026; updated 18 October 2026 with the T02 hardware socket findings
 **Issue:** [T03](https://github.com/soup-bowl/3ds-rdp/issues/3)
 
 This document pins the upstream versions, records the smallest FreeRDP/WinPR configuration that still does TCP → TLS → CredSSP/NTLMv2 → RDP activation → classic graphics, and lists what has to change for devkitARM/libctru.
@@ -197,6 +197,9 @@ These were found by collecting every system header that the retained objects inc
 | Entropy for OpenSSL (`getrandom`, `/dev/urandom`) | OpenSSL `rand_unix.c`; WinPR `winpr_RAND` → `RAND_bytes` | Neither exists. The 3DS offers `sslcGenerateRandomData` (used by devkitPro's mbedtls) and `PS_GenerateRandomBytes`. | Build OpenSSL with a custom seed source (for example `--with-rand-seed=none` plus explicit seeding from the 3DS service before any TLS use) and document it. |
 | Unicode via ICU | `winpr/libwinpr/crt` | No ICU | Already handled by `WITH_UNICODE_BUILTIN=ON`. |
 | Thread-local storage (`thread_local`/`__thread`) | `WINPR_TLS` in `platform.h` | devkitARM uses `-mtp=soft` with libctru's `__aeabi_read_tp` | Check that TLS variables work across `CreateThread` threads. |
+| **Non-blocking connect completion.** FreeRDP connects non-blocking, waits for the socket event with `WaitForMultipleObjects` (socket plus abort event), then fails the connection if `getsockopt(SO_ERROR)` is non-zero. | `libfreerdp/core/tcp.c` (`freerdp_tcp_connect_timeout`) | T02 measured on a New 3DS ([network-harness.md](network-harness.md)): `SO_ERROR` reads 3DS-numbered `EINPROGRESS` (-26) after the connection is up and repeats the last call's result, `poll` does not wake early, and a refused connect never shows up on a non-blocking socket. This is the exact pattern that made T02 0.0.3 reject good connections. | Do not use the default connect on 3DS. Install a client `rdpTransportIo.TCPConnect` callback (`freerdp_set_io_callbacks`, public API, no upstream patch) that reuses the T02 connect logic and returns the connected fd. Only the connect is replaced; TLS and PDU I/O stay upstream. |
+| `poll` wake-up latency on established sockets | `winpr/libwinpr/synch/pollset.c`, every `WaitForMultipleObjects` on the transport | T02 saw `poll` return only at its timeout while connecting. Its behaviour for readable data on a connected socket has not been measured. | Measure in T04 with a connected socket and an echo endpoint. If reads also wait out the timeout, the wait layer must use short slices, which sets a floor on input-to-display latency. |
+| `revents` and `SO_ERROR` numbering | `pollset.c`, `tcp.c` | libctru returns `revents` and `SO_ERROR` in the 3DS stack's numbering without conversion (T02). libctru's `POLLIN`/`POLLOUT` constants use the same numbering, so flag tests agree; error values do not match newlib `errno`. | Never compare `SO_ERROR` with newlib errno constants in 3DS code paths. |
 | Socket options (keepalive, `TCP_NODELAY`, `SO_RCVBUF`) | `core/tcp.c` | SOC supports a limited set | Check which failures are only warnings and which abort the connection. |
 | CMake platform detection | Top-level and `winpr/CMakeLists.txt` | devkitPro's `3DS.cmake` sets `CMAKE_SYSTEM_NAME=Nintendo3DS`, does not set `UNIX`, and uses static-library `try_compile` | `if(UNIX)` branches (such as the `poll.h` probe) are skipped. Record every `WINPR_HAVE_*` result and correct the wrong ones in a 3DS cache file. |
 
@@ -209,13 +212,14 @@ These were found by collecting every system header that the retained objects inc
 - [ ] Configure **WinPR alone first** (`cmake -S <freerdp>/winpr`, which has its own `project(WinPR)`), and record every probe result.
 - [ ] Work through the [platform assumptions](#unsupported-platform-assumptions-3ds) table in order. Wait/event objects come first, then semaphores, thread ids, `dlopen` stubs, the syslog/journald/serial/statvfs guards and `endian.h`.
 - [ ] Keep every change as a narrow patch under a dedicated directory, plus a deviation list (file, reason, upstreamable or not). Prefer a separate 3DS platform layer to edits inside upstream files.
-- [ ] Build a small `.3dsx` test that exercises `CreateEvent`/`SetEvent`/`WaitForMultipleObjects` (with a socket and an event), `CreateThread`/join, mutexes, critical sections, semaphores, timers, `GetTickCount64`, `winpr_RAND`, file I/O on `sdmc:` and `WLog`. Run it repeatedly on hardware and watch for handle or memory growth.
+- [ ] Build a small `.3dsx` test that exercises `CreateEvent`/`SetEvent`/`WaitForMultipleObjects` (with a socket and an event), `CreateThread`/join, mutexes, critical sections, semaphores, timers, `GetTickCount64`, `winpr_RAND`, file I/O on `sdmc:` and `WLog`. Run it repeatedly on hardware and watch for handle or memory growth. Include a wake-latency test: wait on a connected socket while the host sends data at known times, and log how long `WaitForMultipleObjects` takes to return. `scripts/tcp-endpoint.py` only accepts and closes, so it needs a send mode or a separate endpoint for this.
 
 ### T05: OpenSSL and the FreeRDP core
 
 - [ ] Cross-build OpenSSL 3.5.9 with `OPENSSL_CONFIG_OPTIONS` and a custom `Configurations/` target for `arm-none-eabi` (ARMv6K, hard float, `-mtp=soft`, `-D__3DS__`). Wire in the 3DS entropy source. Decide whether to keep pthreads or use `no-threads`, depending on how FreeRDP uses OpenSSL across threads.
 - [ ] Configure FreeRDP with `WITH_CLIENT_COMMON=ON`, `WITH_CLIENT=OFF` and `WITH_SAMPLE=OFF`, and link `libfreerdp-client3`/`libfreerdp3`/`libwinpr3`/OpenSSL into the `.3dsx` with `-ffunction-sections -fdata-sections -Wl,--gc-sections`. Record `.3dsx` size and a size report using `READELF=arm-none-eabi-readelf`.
 - [ ] Write the client entry point (`RdpClientEntry`): apply the [runtime settings](#runtime-settings-the-3ds-client-must-set), implement explicit certificate callbacks with no global accept-all, use an RGB565 GDI surface, and skip the command-line parser.
+- [ ] Install a `rdpTransportIo.TCPConnect` callback built on the T02 connect code (`source/platform/net.c`), since FreeRDP's own connect trusts `SO_ERROR` and `poll` (see the [platform table](#unsupported-platform-assumptions-3ds)). Keep the T02 behaviour of reporting a closed port as a timeout, and say so in the error text.
 - [ ] Reach TCP → X.224 → TLS on a stock Windows host and record peak heap, failure stage and timings with the T02 harness.
 - [ ] Optional size work, measured: drop the gateway, `ntstatus` strings, unused timezone and keyboard tables, Schannel and comm through link stubs or narrow patches.
 
@@ -226,7 +230,7 @@ These were found by collecting every system header that the retained objects inc
 
 ## Open risks
 
-- **Wait/event model:** this is the biggest unknown for T04. If WinPR's fd-based waits cannot be mapped cheaply onto the 3DS, the port needs a larger platform layer than "narrowly scoped patches".
+- **Wait/event model:** this is the biggest unknown for T04. If WinPR's fd-based waits cannot be mapped cheaply onto the 3DS, the port needs a larger platform layer than "narrowly scoped patches". T02's finding that `poll` does not wake early while connecting makes this more likely; T04 has to measure it on connected sockets.
 - **Binary size and heap on Old 3DS:** these are unknown until the ARM build exists. The x86-64 figures (about 1.5 MB FreeRDP/WinPR plus 2.0 MB OpenSSL) are only proportions.
 - **Classic graphics:** FreeRDP's sample server sends RemoteFX only, so the classic bitmap and order path has not been exercised by this audit.
 - **Upstream cadence:** FreeRDP 3.x patch releases often contain security fixes. Re-pin deliberately (scripts, profile, this document) rather than tracking `master`.
