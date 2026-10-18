@@ -49,6 +49,11 @@ u32 platform_keys_down(void)
 	return hidKeysDown();
 }
 
+u32 platform_keys_held(void)
+{
+	return hidKeysHeld();
+}
+
 bool platform_is_new_3ds(void)
 {
 	bool is_new = false;
@@ -64,4 +69,9 @@ void platform_select_top(void)
 void platform_select_bottom(void)
 {
 	consoleSelect(&s_bottom);
+}
+
+void platform_flush_screen(void)
+{
+	gfxFlushBuffers();
 }
