@@ -18,8 +18,10 @@ include $(DEVKITARM)/3ds_rules
 ifneq ($(strip $(FREERDP_PREFIX)),)
 include $(TOPDIR)/ports/freerdp/freerdp-3ds.mk
 RDP_EXCLUDE	:=	rdp_stub.c
+# T08 profile: time FreeRDP's pixel copies and colour conversion (rdp_graphics.c).
+RDP_LDFLAGS	:=	-Wl,--wrap=freerdp_image_copy,--wrap=freerdp_image_copy_no_overlap
 else
-RDP_EXCLUDE	:=	rdp_client.c rdp_graphics.c rdp_probe.c
+RDP_EXCLUDE	:=	rdp_client.c rdp_graphics.c rdp_input.c rdp_probe.c rdp_view.c
 endif
 
 #---------------------------------------------------------------------------------
@@ -72,7 +74,7 @@ CFLAGS	+=	$(FREERDP_3DS_CFLAGS) $(INCLUDE) -D__3DS__
 CXXFLAGS	:= $(CFLAGS) -fno-rtti -fno-exceptions -std=gnu++11
 
 ASFLAGS	:=	-g $(ARCH)
-LDFLAGS	=	-specs=3dsx.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map) $(FREERDP_3DS_LDFLAGS)
+LDFLAGS	=	-specs=3dsx.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map) $(FREERDP_3DS_LDFLAGS) $(RDP_LDFLAGS)
 
 LIBS	:= $(FREERDP_3DS_LIBS) -lctru -lm
 

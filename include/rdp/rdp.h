@@ -6,7 +6,7 @@
 #include <stddef.h>
 
 /*
- * Direct RDP client backend on FreeRDP/WinPR (T05, T06, T07).
+ * Direct RDP client backend on FreeRDP/WinPR (T05, T06, T07, T08).
  *
  * One connection at a time. rdp_start() sets up a FreeRDP client context and
  * runs freerdp_connect() on its own WinPR thread; the main thread polls
@@ -19,8 +19,14 @@
  *
  * Graphics (T07) are classic bitmap updates and drawing orders painted by
  * FreeRDP's software GDI into an RGB565 surface of the negotiated desktop
- * size, plus pointer shapes. The 400 x 240 top-left of that surface is
- * copied into a fixed viewport buffer as each update ends.
+ * size, plus pointer shapes. As each update ends, the surface is copied
+ * into a fixed 400 x 240 viewport buffer: one to one if it fits, otherwise
+ * scaled down to fit, keeping its shape (T08).
+ *
+ * T08 shows that viewport on the top screen and sends input. The main
+ * thread queues pointer, wheel and keyboard events; the connection thread
+ * sends them between updates, so only that thread ever talks to FreeRDP.
+ * Each stage of the graphics path is timed (rdp_perf).
  */
 
 #define RDP_HOST_MAX 64
@@ -32,6 +38,9 @@
 /* The top screen: the local viewport keeps this size whatever the host negotiates. */
 #define RDP_VIEWPORT_WIDTH 400
 #define RDP_VIEWPORT_HEIGHT 240
+
+/* Without the large pointer capability a pointer is at most 96 x 96 ([MS-RDPBCGR] 2.2.9.1.1.4.4). */
+#define RDP_POINTER_MAX 96
 
 /* Desktop sizes the client may ask for ([MS-RDPBCGR] 2.2.1.3.2 allows 200 to 8192). */
 #define RDP_DESKTOP_MIN 200
@@ -78,6 +87,42 @@ typedef struct {
 	char password[RDP_PASSWORD_MAX];
 } rdp_credentials;
 
+/* Count, total and worst case of one timed step. */
+typedef struct {
+	u32 count;
+	u64 total_us;
+	u32 max_us;
+} rdp_timing;
+
+/*
+ * Where the connection thread's time goes (T08), since activation. paint
+ * contains convert; rx contains paint and copy. decode is paint - convert.
+ */
+typedef struct {
+	rdp_timing rx;      /* freerdp_check_event_handles(): TLS, decompression, parsing, decoding, painting */
+	rdp_timing paint;   /* BeginPaint to EndPaint: one update decoded and painted into the surface */
+	rdp_timing convert; /* inside paint: FreeRDP's pixel copies and colour conversion (freerdp_image_copy*) */
+	rdp_timing copy;    /* EndPaint: the painted rectangles copied into the viewport */
+	rdp_timing send;    /* input events sent */
+	u32 send_errors;    /* input events FreeRDP refused */
+	u32 input_dropped;  /* input events lost to a full queue */
+	u32 session_ms;     /* activation to now */
+} rdp_perf;
+
+/*
+ * Latency probe: the last click or key press sent, and the first update
+ * that changed the viewport after it. A rough measure: that update need
+ * not be the answer to the input. Times are diag_now_us().
+ */
+typedef struct {
+	u32 id;           /* 0: none yet */
+	char what[16];    /* "left click", "key", ... */
+	u64 queued_us;    /* main thread queued it */
+	u64 sent_us;      /* connection thread sent it */
+	u64 update_us;    /* first viewport update after it; 0 while waiting */
+	u32 update_seq;   /* that update's viewport_seq */
+} rdp_marker;
+
 /* What the session negotiated and painted (T07). Counts are since activation. */
 typedef struct {
 	bool active;            /* GDI surface allocated: the session is painting */
@@ -103,6 +148,14 @@ typedef struct {
 	u32 snapshots;          /* snapshot sets written to the SD card */
 	bool snapshot_pending;
 	char snapshot_note[48]; /* the last snapshot's result */
+	u32 viewport_seq;       /* updates that changed the viewport (T08) */
+	/* Where the desktop is in the viewport: all of it, scaled down to fit if it is larger (T08). */
+	u16 view_x;
+	u16 view_y;
+	u16 view_width;
+	u16 view_height;
+	rdp_marker marker;
+	rdp_perf perf;
 } rdp_graphics;
 
 typedef struct {
@@ -148,6 +201,74 @@ void rdp_request_snapshot(void);
 /* Join the connection thread and free the context. Blocks until it ends. */
 void rdp_finish(void);
 
+/* --- Display (T08), main thread ------------------------------------------ */
+
+typedef struct {
+	u16 x0, y0, x1, y1; /* x0 == x1: empty */
+} rdp_rect;
+
+/*
+ * Lock the 400 x 240 RGB565 viewport (row-major, 400 pixels a row) and
+ * report the bounding box of what changed since the last call and the
+ * latest viewport_seq. NULL without a session; otherwise the caller must
+ * call rdp_viewport_release() soon: the connection thread waits for it.
+ */
+const u16 *rdp_viewport_acquire(rdp_rect *changed, u32 *seq);
+void rdp_viewport_release(void);
+
+typedef enum {
+	RDP_CURSOR_HIDDEN,  /* the host hid it */
+	RDP_CURSOR_DEFAULT, /* the system arrow: the client draws its own */
+	RDP_CURSOR_SHAPE,
+} rdp_cursor_kind;
+
+typedef struct {
+	rdp_cursor_kind kind;
+	u16 width;
+	u16 height;
+	u16 hot_x;
+	u16 hot_y;
+	u32 pixels[RDP_POINTER_MAX * RDP_POINTER_MAX]; /* BGRA32, RDP_POINTER_MAX pixels a row */
+} rdp_cursor;
+
+/* Copy the cursor if it changed since *generation (start at 0). True when out was written. */
+bool rdp_cursor_get(u32 *generation, rdp_cursor *out);
+
+/* The host moved the pointer since *generation: true, with the position. */
+bool rdp_pointer_moved(u32 *generation, u16 *x, u16 *y);
+
+/* --- Input (T08), main thread --------------------------------------------- */
+
+typedef enum {
+	RDP_BUTTON_LEFT,
+	RDP_BUTTON_RIGHT,
+} rdp_button;
+
+typedef enum {
+	RDP_KEY_UP,
+	RDP_KEY_DOWN,
+	RDP_KEY_LEFT,
+	RDP_KEY_RIGHT,
+	RDP_KEY_ENTER,
+	RDP_KEY_COUNT,
+} rdp_key;
+
+/*
+ * Queued for the connection thread, which sends them in order. Coordinates
+ * are desktop pixels. Consecutive moves are merged. False if the queue is
+ * full or no session is active. A button or key press (not a repeat) and
+ * the first character of a text also start a latency probe (rdp_marker).
+ */
+bool rdp_input_move(u16 x, u16 y);
+bool rdp_input_button(rdp_button button, bool down, u16 x, u16 y);
+/* One notch (120) up (positive) or down (negative) per step. */
+bool rdp_input_wheel(int steps, u16 x, u16 y);
+bool rdp_input_key(rdp_key key, bool down, bool repeat);
+/* UTF-8, sent as Unicode key events; '\n' is Enter. Returns the characters queued. */
+size_t rdp_input_text(const char *utf8);
+
+const char *rdp_key_name(rdp_key key);
+
 /* Clear a buffer that held a secret; not optimised away. */
 void rdp_wipe(void *buffer, size_t size);
 
@@ -155,6 +276,8 @@ void rdp_wipe(void *buffer, size_t size);
  * Top-screen connection probe built on the backend (T05, T06, T07). The main loop
  * hands it the frame's input while it is active. Without FreeRDP in the
  * build (plain `make`) rdp_probe_available() is false and nothing starts.
+ * Once the session paints, it shows the desktop on the top screen and
+ * turns the 3DS buttons into pointer and keyboard input (T08).
  */
 bool rdp_probe_available(void);
 const char *rdp_probe_backend(void);
@@ -163,8 +286,11 @@ void rdp_probe_start(const char *host, u16 port, u32 timeout_ms);
 /* Step through the desktop sizes the probe asks for; "400x240" first. */
 void rdp_probe_cycle_size(int step);
 const char *rdp_probe_size_name(void);
-/* Returns false once the probe has ended and the caller owns the screen again. */
-bool rdp_probe_update(u32 keys_down);
+/*
+ * Returns false once the probe has ended and the caller owns the top
+ * screen again (it is cleared: redraw everything).
+ */
+bool rdp_probe_update(u32 keys_down, u32 keys_held, u32 keys_up);
 /* Abort and clean up before the app exits. */
 void rdp_probe_shutdown(void);
 

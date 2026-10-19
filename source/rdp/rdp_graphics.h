@@ -2,8 +2,9 @@
 #define RDP_RDP_GRAPHICS_H
 
 /*
- * Classic graphics for the FreeRDP backend (T07). Private to source/rdp/:
- * rdp_client.c calls these from its callbacks and connection thread.
+ * Classic graphics for the FreeRDP backend (T07, T08). Private to
+ * source/rdp/: rdp_client.c and rdp_input.c call these from the connection
+ * thread unless noted.
  */
 
 #include "rdp/rdp.h"
@@ -31,5 +32,13 @@ void rdp_graphics_finish(rdpContext *context);
 
 /* Any thread. */
 void rdp_graphics_get(rdp_graphics *out);
+
+/* Profile (T08): one freerdp_check_event_handles() call, one input event sent. */
+void rdp_graphics_time_rx(u32 us);
+void rdp_graphics_time_send(u32 us, bool ok);
+/* Any thread: an input event did not fit in the queue. */
+void rdp_graphics_input_dropped(void);
+/* A click or key press was sent: start a latency probe unless one is still waiting. */
+void rdp_graphics_marker_sent(const char *what, u64 queued_us, u64 sent_us);
 
 #endif

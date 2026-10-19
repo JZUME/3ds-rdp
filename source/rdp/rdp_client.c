@@ -1,7 +1,8 @@
 /*
- * FreeRDP client backend (T05, T06, T07): client entry point, settings, transport
- * and certificate callbacks, credentials, and the connection thread. The
- * graphics callbacks (T07) are in rdp_graphics.c.
+ * FreeRDP client backend (T05, T06, T07, T08): client entry point, settings,
+ * transport and certificate callbacks, credentials, and the connection
+ * thread. The graphics callbacks (T07) are in rdp_graphics.c, the input
+ * queue (T08) in rdp_input.c.
  *
  * Threads: rdp_start(), rdp_get_status(), rdp_decide_certificate(),
  * rdp_abort() and rdp_finish() are called by the main thread. Every FreeRDP
@@ -25,6 +26,7 @@
 #include "platform/net.h"
 #include "rdp/rdp.h"
 #include "rdp_graphics.h"
+#include "rdp_input.h"
 
 #include <openssl/crypto.h>
 #include <winpr/synch.h>
@@ -679,26 +681,40 @@ static void setup_wlog(void)
 
 /* --- Connection thread -------------------------------------------------- */
 
+/*
+ * The session: wait for the host or for queued input, send the input, then
+ * process whatever arrived. Input goes first because it was queued before
+ * anything that arrives now. The time spent in FreeRDP is profiled (T08).
+ */
 static void run_session(rdpContext *context)
 {
 	HANDLE handles[MAXIMUM_WAIT_OBJECTS];
 
+	rdp_input_open(true);
 	while (!freerdp_shall_disconnect_context(context)) {
-		DWORD count = freerdp_get_event_handles(context, handles, ARRAYSIZE(handles));
+		DWORD count = freerdp_get_event_handles(context, handles, ARRAYSIZE(handles) - 1);
+		u64 start;
+		BOOL ok;
 
 		if (count == 0) {
 			diag_logf("rdp: freerdp_get_event_handles failed");
 			break;
 		}
+		handles[count++] = rdp_input_event();
 		if (WaitForMultipleObjects(count, handles, FALSE, RDP_EVENT_WAIT_MS) == WAIT_FAILED) {
 			diag_logf("rdp: wait failed");
 			break;
 		}
-		if (!freerdp_check_event_handles(context)) {
+		rdp_input_flush(context);
+		start = diag_now_us();
+		ok = freerdp_check_event_handles(context);
+		rdp_graphics_time_rx((u32)(diag_now_us() - start));
+		if (!ok) {
 			break;
 		}
 		rdp_graphics_poll(context);
 	}
+	rdp_input_open(false);
 }
 
 /* Our words for the errors an NLA logon can end with; NULL for anything else. */
@@ -874,6 +890,11 @@ bool rdp_start(const rdp_target *target, rdp_credentials *credentials)
 	s_status.running = true;
 
 	setup_wlog();
+
+	if (!rdp_input_reset()) {
+		rdp_wipe(credentials->password, sizeof(credentials->password));
+		return fail_setup("no input event");
+	}
 
 	/*
 	 * freerdp_settings_new() refuses to create a client context without a
