@@ -2,7 +2,7 @@
 
 Native Homebrew RDP client for Nintendo 3DS. Direct connection to a stock Microsoft RDP host, including Network Level Authentication, is the project go/no-go condition. See [docs/technical-basis.md](docs/technical-basis.md).
 
-This repository currently contains the T01 bootstrap (a `devkitARM` / `libctru` application that builds a `.3dsx`, shows a top-screen status display and shuts down cleanly) and the T02 network harness: a TCP probe to a configurable host and port with stage-by-stage diagnostics logged to the SD card. The pinned upstream versions and the minimal FreeRDP/WinPR profile are recorded in [docs/freerdp-audit.md](docs/freerdp-audit.md) (T03). WinPR (FreeRDP's platform layer) and OpenSSL cross-build for the 3DS and link into a separate primitives test `.3dsx` (T04, [docs/winpr-3ds.md](docs/winpr-3ds.md)). The FreeRDP core now cross-builds too and links into the app, which can run an RDP probe through TCP, X.224 and TLS up to the NLA credential request (T05, [docs/freerdp-3ds.md](docs/freerdp-3ds.md)). FreeRDP is not vendored: the build scripts fetch the pinned upstream and apply the patches in `ports/`.
+This repository currently contains the T01 bootstrap (a `devkitARM` / `libctru` application that builds a `.3dsx`, shows a top-screen status display and shuts down cleanly) and the T02 network harness: a TCP probe to a configurable host and port with stage-by-stage diagnostics logged to the SD card. The pinned upstream versions and the minimal FreeRDP/WinPR profile are recorded in [docs/freerdp-audit.md](docs/freerdp-audit.md) (T03). WinPR (FreeRDP's platform layer) and OpenSSL cross-build for the 3DS and link into a separate primitives test `.3dsx` (T04, [docs/winpr-3ds.md](docs/winpr-3ds.md)). The FreeRDP core now cross-builds too and links into the app, which can run an RDP probe through TCP, X.224 and TLS up to the NLA credential request (T05, [docs/freerdp-3ds.md](docs/freerdp-3ds.md)), and now through NLA with a typed user name and password into an RDP session (T06, [docs/nla-3ds.md](docs/nla-3ds.md)). FreeRDP is not vendored: the build scripts fetch the pinned upstream and apply the patches in `ports/`.
 
 ## Prerequisites
 
@@ -76,7 +76,7 @@ Copy `3ds-rdp.3dsx` to `sdmc:/3ds/` and launch it from the Homebrew Launcher. Pr
 
 Press **X** to set a host, then **A** to probe it once or **R** to probe repeatedly. The log is written to `sdmc:/3ds/3ds-rdp/diag.log`. See [docs/network-harness.md](docs/network-harness.md) for controls, configuration, stages and the test procedure, and `scripts/tcp-endpoint.py` for a controlled endpoint to probe.
 
-In the FreeRDP build, **SELECT** runs an RDP probe to the same host: it shows each stage, asks you to accept or reject the server certificate (for this connection only), and stops when NLA asks for credentials, which T06 adds. FreeRDP's own log goes to `sdmc:/3ds/3ds-rdp/rdp-wlog.log`. See [docs/freerdp-3ds.md](docs/freerdp-3ds.md#hardware-test-procedure).
+In the FreeRDP build, **SELECT** runs an RDP probe to the same host: it asks for a user name and password on the system keyboard, shows each stage, asks you to accept or reject an untrusted server certificate (remembered in memory until the app exits; a changed certificate is rejected), authenticates with NLA and keeps the session open until **B** disconnects. The password is never logged or saved. FreeRDP's own log goes to `sdmc:/3ds/3ds-rdp/rdp-wlog.log`. See [docs/nla-3ds.md](docs/nla-3ds.md#hardware-test-procedure).
 
 The T05 RDP probe has run on a New 3DS: it reaches TLS and the NLA credential request on both a Windows and a GNOME Remote Desktop host ([docs/freerdp-3ds.md](docs/freerdp-3ds.md#hardware-results)). That run also exercised the T02 TCP probe. The T04 WinPR test has run on a New 2DS XL. It passes every non-socket test with no growth over 20 rounds, and its socket tests still need a run with a reachable echo endpoint ([docs/winpr-3ds.md](docs/winpr-3ds.md#hardware-results)).
 
@@ -88,7 +88,7 @@ The T05 RDP probe has run on a New 3DS: it reaches TLS and the NLA credential re
 | `source/platform/` | 3DS services: init, input, sockets (including the bounded connect FreeRDP will reuse), shutdown |
 | `source/diag/` | Stage/timing/memory diagnostics log and the T02 TCP probe harness |
 | `source/graphics/` | Display / status rendering |
-| `source/rdp/` | FreeRDP client backend and the RDP probe (T05); `rdp_stub.c` for builds without FreeRDP |
+| `source/rdp/` | FreeRDP client backend and the RDP probe (T05, T06); `rdp_stub.c` for builds without FreeRDP |
 | `source/ui/` | Lower-screen keyboard and pointer (T10–T12) |
 | `docs/` | Technical basis, toolchain record, network harness notes, FreeRDP/WinPR audit, the WinPR 3DS port and the FreeRDP 3DS build |
 | `cmake/` | Minimal FreeRDP/WinPR build profile (T03) and its 3DS overrides (T04, T05) |
@@ -98,4 +98,4 @@ The T05 RDP probe has run on a New 3DS: it reaches TLS and the NLA credential re
 
 ## Status
 
-Milestone A is port viability. The network/diagnostics harness (T02) is in place, the FreeRDP/WinPR audit and desktop reference build (T03) are recorded in [docs/freerdp-audit.md](docs/freerdp-audit.md), WinPR cross-builds for the 3DS with a primitives test (T04, [docs/winpr-3ds.md](docs/winpr-3ds.md)), and the FreeRDP core links into the app with an RDP probe that reaches NLA on Windows from a New 3DS (T05, [docs/freerdp-3ds.md](docs/freerdp-3ds.md)). Next is an NLA session on unmodified Windows (T06–T08).
+Milestone A is port viability. The network/diagnostics harness (T02) is in place, the FreeRDP/WinPR audit and desktop reference build (T03) are recorded in [docs/freerdp-audit.md](docs/freerdp-audit.md), WinPR cross-builds for the 3DS with a primitives test (T04, [docs/winpr-3ds.md](docs/winpr-3ds.md)), and the FreeRDP core links into the app with an RDP probe that reaches NLA on Windows from a New 3DS (T05, [docs/freerdp-3ds.md](docs/freerdp-3ds.md)). On a New 3DS the client now authenticates to an unchanged NLA-required Windows host and reaches an active session repeatably, with a clean disconnect (T06, [docs/nla-3ds.md](docs/nla-3ds.md#hardware-results)). Graphics (T07) are next.
