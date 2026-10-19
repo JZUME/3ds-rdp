@@ -19,7 +19,7 @@ ifneq ($(strip $(FREERDP_PREFIX)),)
 include $(TOPDIR)/ports/freerdp/freerdp-3ds.mk
 RDP_EXCLUDE	:=	rdp_stub.c
 else
-RDP_EXCLUDE	:=	rdp_client.c rdp_probe.c
+RDP_EXCLUDE	:=	rdp_client.c rdp_graphics.c rdp_probe.c
 endif
 
 #---------------------------------------------------------------------------------
