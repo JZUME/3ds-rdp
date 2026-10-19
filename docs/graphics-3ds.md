@@ -1,6 +1,6 @@
 # Classic graphics on 3DS (T07)
 
-**Status:** After NLA and activation ([T06](nla-3ds.md)) the client now advertises classic graphics only: bitmap updates, seven drawing orders the software GDI paints without caches, and pointer shapes up to 96 × 96. It asks the host for a **400 × 240** desktop by default (other sizes can be chosen), follows any size the host chooses instead, paints every update into a bounded RGB565 surface, copies the top-left 400 × 240 into a fixed viewport buffer, and records the negotiated size, colour depth, update types, timings and buffer-error counts. **B** disconnects; **Y** writes the surface, the viewport and the current pointer to the SD card as BMP files. On Linux the unchanged backend was run against a FreeRDP NLA server on loopback ([below](#desktop-loopback-check)). **The Windows hardware run is still to do** ([procedure](#hardware-test-procedure), [results](#hardware-results)).
+**Status:** After NLA and activation ([T06](nla-3ds.md)) the client now advertises classic graphics only: bitmap updates, seven drawing orders the software GDI paints without caches, and pointer shapes up to 96 × 96. It asks the host for a **400 × 240** desktop by default (other sizes can be chosen), follows any size the host chooses instead, paints every update into a bounded RGB565 surface, copies the top-left 400 × 240 into a fixed viewport buffer, and records the negotiated size, colour depth, update types, timings and buffer-error counts. **B** disconnects; **Y** writes the surface, the viewport and the current pointer to the SD card as BMP files. On Linux the unchanged backend was run against a FreeRDP NLA server on loopback ([below](#desktop-loopback-check)). **On a New 3DS, an NLA-required Windows 11 host accepted 400 × 240 at 16 bpp, sent classic bitmap updates and a pointer shape, and the client decoded them with no buffer errors; `desktop.bmp` shows the Windows desktop** ([hardware results](#hardware-results)). That run was a single session: repeat and reconnect results are still to record. Nothing is drawn on the 3DS screen yet: that is T08.
 **Date:** 19 October 2026
 **Issue:** [T07](https://github.com/soup-bowl/3ds-rdp/issues/7)
 **Scope:** Licensing, capability exchange and activation (FreeRDP's, unchanged since T06), the graphics capabilities the client advertises, the desktop size, the first desktop update into a bounded surface, pointer shapes, and what is recorded about them. Showing the surface on the top screen and input are [T08](https://github.com/soup-bowl/3ds-rdp/issues/8); dirty-region presentation and caches are T09; pan and zoom are T10.
@@ -86,7 +86,7 @@ rdp gfx: 57 rects, 0 outside the surface; 0 pointer shapes, 0 not decoded
 | `viewport.bmp` | The 400 × 240 viewport buffer, same format |
 | `pointer.bmp` | The current pointer shape over mid grey, 24 bpp; only if a shape is set |
 
-The same set is written automatically when a session that received an update ends (by **B** or by the host), so every run leaves the last frame on the SD card. Each write is logged with its time. The files are overwritten each time. They are the client's own decoded RDP output, not a screenshot taken on the host, so they are the evidence T07 asks for. They contain whatever was on the remote desktop, so treat them like the screen itself.
+The same set is written automatically when a session that received an update ends (by **B** or by the host), so every run leaves the last frame on the SD card. Each write is logged with its time. The files are overwritten each time. The writes go through one 64 KiB stdio buffer: with newlib's default 1 KiB buffer a snapshot of two 400 × 240 files took about 3.7 s on a New 3DS ([run 1](#hardware-results)), all of it blocking the session. They are the client's own decoded RDP output, not a screenshot taken on the host, so they are the evidence T07 asks for. They contain whatever was on the remote desktop, so treat them like the screen itself.
 
 ## Screen and controls
 
@@ -106,7 +106,7 @@ The summary in `diag.log` adds the asked and negotiated size, the viewport, the 
 
 ## Desktop loopback check
 
-As in [T06](nla-3ds.md#desktop-loopback-check), `source/rdp/rdp_client.c` and `rdp_graphics.c` were compiled **unchanged** for Linux against the T03 desktop reference libraries (FreeRDP 3.32.2, OpenSSL 3.5.9, the minimal profile), with `-Wall -Wextra`, ASan and UBSan, plus host stand-ins for `<3ds.h>`, `diag` and `net_tcp_connect()` and a driver that plays the probe's part (accepts the certificate, asks for a snapshot halfway, disconnects after a few seconds). The server was Ubuntu's `freerdp-shadow-cli3` 3.32.1 with NLA through a WinPR SAM file, sharing an Xvfb 1024 × 768 display running `xclock` and `xterm` with `top`. The stand-ins are not committed. The 3DS cross-build (`scripts/freerdp-3ds-build.sh` in the `devkitpro/devkitarm` image) builds the same source at **3,394,432 bytes** for `3ds-rdp.3dsx` (T06: 3,382,776); `.bss` grows by 230,208 bytes, almost all of it the 187.5 KiB viewport and the 36 KiB pointer buffer. Its only warnings are the upstream deprecation notices from T05. A plain `make` still builds without FreeRDP (219,012 bytes).
+As in [T06](nla-3ds.md#desktop-loopback-check), `source/rdp/rdp_client.c` and `rdp_graphics.c` were compiled **unchanged** for Linux against the T03 desktop reference libraries (FreeRDP 3.32.2, OpenSSL 3.5.9, the minimal profile), with `-Wall -Wextra`, ASan and UBSan, plus host stand-ins for `<3ds.h>`, `diag` and `net_tcp_connect()` and a driver that plays the probe's part (accepts the certificate, asks for a snapshot halfway, disconnects after a few seconds). The server was Ubuntu's `freerdp-shadow-cli3` 3.32.1 with NLA through a WinPR SAM file, sharing an Xvfb 1024 × 768 display running `xclock` and `xterm` with `top`. The stand-ins are not committed. The 3DS cross-build (`scripts/freerdp-3ds-build.sh` in the `devkitpro/devkitarm` image) builds the same source at **3,394,556 bytes** for `3ds-rdp.3dsx` (T06: 3,382,776); `.bss` grows by 295,744 bytes, almost all of it the 187.5 KiB viewport, the 36 KiB pointer buffer and the 64 KiB snapshot buffer. Its only warnings are the upstream deprecation notices from T05. A plain `make` still builds without FreeRDP (219,012 bytes).
 
 | Case | Result |
 | --- | --- |
@@ -137,30 +137,37 @@ FreeRDP's shadow server is not Windows: it sends only bitmap updates, at its own
 
 ## Hardware results
 
-Not run yet. To record:
+**Run 1** (New 3DS, 19 October 2026, the PR's CI build, `.3dsx` 3,395,328 bytes; log in [the PR](https://github.com/soup-bowl/3ds-rdp/pull/24#issuecomment-6276811271)). Host: the Windows 11 machine from T05 and T06 (192.168.1.15, certificate CN `DESKTOP-79P3JDR`), local account, NLA required. One session at 400 × 240, two snapshots on request with **Y**, ended with **B** after 49 s.
 
 | Item | Result |
 | --- | --- |
-| Console | |
-| Windows edition and build | |
-| Negotiated security | |
-| 400 × 240 accepted? Negotiated size and depth | |
-| Smallest working size (if 400 × 240 is refused) | |
-| Graphics path (`classic`; surface command flags) | |
-| Update types (`rdp updates` lines) | |
-| First update after activation / from start | |
-| Updates, buffer errors (`ERR`, rects outside, surface bits, pointer) | |
-| Pointer shapes (count, first size and depth) | |
-| Peak heap; heap after context free | |
-| Repeat and reconnect (5 sessions) | |
-| Snapshots show the Windows desktop | |
-| `.3dsx` size | |
+| Console | New 3DS |
+| Windows edition and build | Windows 11; edition and build not recorded |
+| Negotiated security | `HYBRID (CredSSP)` (0x2), NTLMv2 through SPNEGO |
+| 400 × 240 accepted? Negotiated size and depth | **Yes: 400 × 240 at 16 bpp**, no resize during the session. FreeRDP's GDI logged the remote format as `PIXEL_FORMAT_RGB16` |
+| Smallest working size | 400 × 240, the size asked for; no fallback needed |
+| Graphics path | **Classic**: surface command flags 0x0, no graphics pipeline. Windows offered large pointers (0x3); the client set that back to 0 before the Confirm Active |
+| Update types | `RDP_STATS_BITMAP_UPDATE` 11, `BEGIN_PAINT`/`END_PAINT` 11, `POINTER_SYSTEM` 1, `POINTER_DEFAULT` 1, `POINTER_NEW` 1. No drawing orders, no cache orders, no surface bits, no resizes |
+| Connect / first update | Connected in 1,868 ms without user waits. First update **2,696 ms after activation** (4,564 ms from the start without user waits): 28 rectangles covering the whole 400 × 240 desktop and the viewport. Windows logged the user on (Logon Info V2) during that time |
+| Updates, buffer errors | 11 updates, 128 rectangles, all in the viewport. **0 rectangles outside the surface, 0 surface bits, 0 pointer shapes not decoded**; the session ended by **B** (`ERRCONNECT_CONNECT_CANCELLED`, a clean disconnect) |
+| Pointer shapes | 1 shape: 32 × 32 at 32 bpp, hotspot 0,0, decoded; `pointer.bmp` written |
+| Peak heap | **14,609K** (sampled). T06 peaked at 20,315K at 800 × 480: the codec buffers FreeRDP sizes for the desktop shrink with it. 14,475K once the session was active |
+| Heap after disconnect / context free | 8,345K after disconnect, **1,290K after the context was freed**, the same as every T06 attempt (start 1,043K) |
+| Snapshots | Written three times (two on request, one at session end), **3.7 s each**. `desktop.bmp` shows the Windows 11 desktop at 400 × 240 (checked by the project owner). The write time is fixed in this change ([above](#snapshots)) but not yet re-measured |
+| Repeat and reconnect | **Not recorded**: one session in this run |
+| Secrets in the logs | Only the user name (`casey`) |
+
+`rdp-wlog.log` had the same lines as T06 (legacy provider, `SO_KEEPALIVE`, the certificate banners) and nothing from the graphics path. Windows sent only bitmap updates: with no bitmap or glyph cache offered, it drew text and the desktop as bitmaps and used no drawing orders at all on an idle desktop.
+
+**What this shows:** an unchanged NLA-required Windows 11 host accepts the 3DS top-screen size, negotiates the classic path at 16 bpp, and sends a real desktop update over RDP that the client decodes into its bounded surface and viewport without buffer errors, within about 14.6 MB of heap.
+
+**Still to record:** repeated sessions and a reconnect; the snapshot time with the 64 KiB buffer; the Windows edition and build; a busier desktop (window moves, scrolling) to see whether Windows uses drawing orders.
 
 ## Open items
 
-- **Hardware run** against Windows ([above](#hardware-results)).
+- **Repeat and reconnect** on hardware ([above](#hardware-results)): at least four more sessions in one app run.
 - **Old 3DS budget:** 400 × 240 keeps the surface at 187.5 KiB, but the codec contexts FreeRDP allocates for the desktop size (planar is about 6.7 MB at 800 × 480, [T05](freerdp-3ds.md#hardware-results)) and the bulk compression contexts dominate the heap. The deferred memory pass still applies.
 - **Text** arrives as bitmap updates while the glyph cache is off. T09 decides from traces whether glyph or bitmap caches are worth their memory.
-- **Planar**: if Windows answers 16 bpp, bitmap updates should be interleaved RLE and the 6.7 MB planar decoder is unused ([T05](freerdp-3ds.md#hardware-results)); the hardware run's negotiated depth decides whether the memory pass can drop it.
+- **Planar**: Windows answered 16 bpp, so its bitmap updates are interleaved RLE and the planar decoder ([T05](freerdp-3ds.md#hardware-results)) is unused while the client asks for 16 bpp. The memory pass can drop it.
 - **Large pointer flags**: report the FreeRDP bug [above](#capabilities-the-host-must-not-raise) upstream; the client's workaround can go once a fixed release is pinned.
 - **Viewport origin** is fixed at the top-left until T10 adds pan and zoom.

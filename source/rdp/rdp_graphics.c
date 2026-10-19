@@ -624,6 +624,23 @@ void rdp_graphics_stop(freerdp *instance)
 
 /* --- Snapshots ----------------------------------------------------------- */
 
+/*
+ * newlib's default 1 KiB stdio buffer turns a snapshot into hundreds of
+ * small SD writes: about 3.7 s for two 400 x 240 files on a New 3DS, all of
+ * it blocking the session. One buffer, used by one file at a time.
+ */
+static char s_file_buffer[64 * 1024];
+
+static FILE *open_snapshot(const char *path)
+{
+	FILE *file = fopen(path, "wb");
+
+	if (file != NULL && setvbuf(file, s_file_buffer, _IOFBF, sizeof(s_file_buffer)) != 0) {
+		diag_logf("rdp gfx: snapshot buffer not set");
+	}
+	return file;
+}
+
 static void put16(BYTE *p, u32 value)
 {
 	p[0] = (BYTE)value;
@@ -669,7 +686,7 @@ static bool write_rgb565(const char *path, const BYTE *pixels, size_t stride, u3
 	size_t header_size = bmp_header(header, width, height, 16);
 	size_t row = (size_t)width * sizeof(u16);
 	size_t padding = ((row + 3) & ~(size_t)3) - row;
-	FILE *file = fopen(path, "wb");
+	FILE *file = open_snapshot(path);
 	bool ok;
 
 	if (file == NULL) {
@@ -690,7 +707,7 @@ static bool write_pointer(const char *path)
 	BYTE row[RDP_POINTER_MAX * 3 + 3];
 	size_t header_size = bmp_header(header, s_pointer_width, s_pointer_height, 24);
 	size_t row_size = ((size_t)s_pointer_width * 3 + 3) & ~(size_t)3;
-	FILE *file = fopen(path, "wb");
+	FILE *file = open_snapshot(path);
 	bool ok;
 
 	if (file == NULL) {
