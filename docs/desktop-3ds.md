@@ -33,7 +33,7 @@ Each frame `rdp_view.c` on the main thread:
 3. copies that box from the 400 × 240 viewport into the framebuffer, one screen column at a time, and releases the lock;
 4. draws the cursor: opaque pixels are written, partly transparent ones blended in RGB565.
 
-Only the box that changed is copied. One bounding box is crude (two small changes in opposite corners copy the whole screen); T09 replaces it with real dirty regions. Switching to the status screen and back, and closing the system keyboard, redraw the whole screen.
+Only the box that changed is copied. One bounding box is crude (two small changes in opposite corners copy the whole screen); T09 replaces it with real dirty regions and fixes the cursor being blended again on every unrelated update ([dirty-regions-3ds.md](dirty-regions-3ds.md)). Switching to the status screen and back, and closing the system keyboard, redraw the whole screen.
 
 If the desktop is larger than the screen, the viewport holds all of it, scaled down ([below](#larger-desktops-fit-to-the-screen)).
 
@@ -235,9 +235,9 @@ The table below is for a logged run, still to do, that records the figures.
 ## Open items
 
 - **A logged hardware run** for the figures in the table above (the [milestone A decision](decision-milestone-a.md) is made: pass).
-- **Dirty regions:** one bounding box per frame (T09).
+- **Dirty regions:** one bounding box per frame. Done in [T09](dirty-regions-3ds.md).
 - **Zoom and pan:** larger desktops are only shown scaled to fit; reading small text at 2.5× and 3× needs a 1:1 zoom that pans with the pointer (T10).
 - **Keyboard:** the arrows, Enter and Unicode text are the only keys; no modifiers, shortcuts, function keys or Backspace on the host yet (T10–T12). Typing mistakes can only be fixed in the system keyboard before confirming.
 - **Second core:** decoding and presentation share core 0. Moving the connection thread to core 2 on a New 3DS is the first experiment if `rx` busy is high.
 - **Poll slice:** a queued event waits up to 10 ms for the connection thread's socket poll to end. Smaller slices cost more SOC calls; tune from the `queue->sent` figures.
-- **HOME Menu and sleep:** returning from the HOME Menu does not force a full redraw yet, and closing the lid during a session is untested.
+- **HOME Menu and sleep:** returning from the HOME Menu does not force a full redraw yet, and closing the lid during a session is untested. T09 redraws on return; the lid is in its [procedure](dirty-regions-3ds.md#hardware-test-procedure).

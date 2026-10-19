@@ -1,6 +1,6 @@
 /*
- * Desktop view (T08): presents the session's 400 x 240 viewport on the top
- * screen with the remote cursor over it, turns the 3DS buttons into RDP
+ * Desktop view (T08, T09): presents the session's 400 x 240 viewport on the
+ * top screen with the remote cursor over it, turns the 3DS buttons into RDP
  * pointer and keyboard input, and shows the session panel on the bottom
  * screen. Main thread only.
  *
@@ -12,9 +12,14 @@
  * (consoleInit() sets both), so the desktop is drawn straight into it and
  * the main loop's gfxFlushBuffers() makes it visible. The framebuffer is
  * rotated: 240 pixels a column, 400 columns, pixel (x, y) of the screen at
- * x * 240 + 239 - y. Only what changed since the last frame is copied:
- * the bounding box of the updates (rdp_viewport_acquire()) and the
- * cursor's old and new places.
+ * x * 240 + 239 - y. Only what changed since the last frame is copied
+ * (T09): the 8 x 8 tiles the updates touched (rdp_viewport_acquire()) and
+ * the cursor's old and new places, as rectangles that do not overlap.
+ *
+ * The cursor is blended over the screen, so it must be drawn exactly once
+ * over freshly copied pixels: whenever a copied tile touches it, all of it
+ * is copied again and redrawn, and it is not drawn otherwise. The render
+ * modes in rdp_view.h compare this with simpler paths, and check it.
  */
 #include <stdarg.h>
 #include <stdio.h>
@@ -45,6 +50,11 @@
 /* Typed text, in characters (two input events each). */
 #define TEXT_MAX 128
 
+/* Check mode: stale pixels or cursor errors logged one by one, then only counted. */
+#define CHECK_LOG_MAX 8
+/* Check mode also compares frames that drew nothing this often, in case something else drew on the screen. */
+#define CHECK_IDLE_MS 1000
+
 typedef struct {
 	int x0, y0, x1, y1; /* x0 >= x1 or y0 >= y1: empty */
 } rect;
@@ -55,8 +65,25 @@ typedef struct {
 	u32 max_us;
 } timing;
 
+/* Presentation in one render mode. */
+typedef struct {
+	timing present; /* frames that drew something */
+	u64 pixels;     /* copied from the viewport */
+	u64 rects;
+	u32 frames;     /* frames shown in this mode */
+} render_stats;
+
+static const char *const s_render_names[RDP_RENDER_COUNT] = { "dirty", "check", "box", "full" };
+
+/* Kept across sessions, so a mode can be chosen once and used for a whole test. */
+static rdp_render_mode s_mode;
+
 static bool s_shown;
 static bool s_full;
+/* Set by the APT hook when the app comes back from the HOME Menu or sleep. */
+static volatile bool s_resumed;
+static bool s_apt_hooked;
+static aptHookCookie s_apt_cookie;
 static bool s_cursor_dirty;
 static bool s_bad_screen_logged;
 
@@ -90,15 +117,23 @@ static u64 s_wheel_next_ms;
 static u32 s_presented_seq;
 static u32 s_marker_done;
 
-/* Presentation figures: the whole session, and since the last periodic log line. */
-static timing s_present;
+/* The rectangles of one frame's dirty region. */
+static rdp_rect s_rects[RDP_REGION_RECTS_MAX];
+
+/* Presentation figures: the whole session per mode, and the current mode at the last periodic log line. */
+static render_stats s_render[RDP_RENDER_COUNT];
+static render_stats s_render_logged;
 static timing s_flush;
-static u64 s_present_pixels;
 static u32 s_frames_shown;
-static timing s_present_logged;
-static u64 s_pixels_logged;
-static u32 s_frames_logged;
 static u64 s_log_ms;
+
+/* Check mode: the comparisons, and what they found. */
+static timing s_check;
+static u64 s_check_ms;
+static u32 s_stale_frames;
+static u64 s_stale_pixels;
+static u32 s_cursor_frames;
+static u64 s_cursor_pixels;
 
 /* Latency probes answered and shown on screen. */
 static u32 s_latency_count;
@@ -167,9 +202,22 @@ static void rect_union(rect *r, const rect *add)
 	r->y1 = add->y1 > r->y1 ? add->y1 : r->y1;
 }
 
-static bool rect_overlaps(const rect *a, const rect *b)
+static void region_add_rect(rdp_region *region, const rect *r)
 {
-	return !rect_empty(a) && !rect_empty(b) && a->x0 < b->x1 && b->x0 < a->x1 && a->y0 < b->y1 && b->y0 < a->y1;
+	rdp_region_add(region, r->x0, r->y0, r->x1, r->y1);
+}
+
+static bool region_overlaps_rect(const rdp_region *region, const rect *r)
+{
+	return rdp_region_overlaps(region, r->x0, r->y0, r->x1, r->y1);
+}
+
+/* Box mode: the region grows to its bounding box. */
+static void region_to_box(rdp_region *region)
+{
+	rdp_rect bounds = rdp_region_bounds(region);
+
+	rdp_region_add(region, bounds.x0, bounds.y0, bounds.x1, bounds.y1);
 }
 
 static void rect_clip_screen(rect *r)
@@ -249,15 +297,22 @@ static void update_layout(const rdp_graphics *gfx)
 	s_cursor_dirty = true;
 }
 
-/* Where the pointer's hotspot is on the screen. */
+/*
+ * Where the pointer's hotspot is on the screen: the screen pixel whose
+ * block of desktop pixels holds it. rdp_graphics.c averages desktop pixels
+ * floor(c * desk / view) up to floor((c + 1) * desk / view) - 1 into screen
+ * pixel c, so desktop pixel p is in block ((p + 1) * view - 1) / desk. Plain
+ * p * view / desk is one block short whenever a block starts at p (at 1.5x,
+ * desktop pixel 1 is shown in screen pixel 1, not 0). One to one, it is p.
+ */
 static int screen_x(void)
 {
-	return s_view_x + s_px * s_view_w / s_desk_w;
+	return s_view_x + ((s_px + 1) * s_view_w - 1) / s_desk_w;
 }
 
 static int screen_y(void)
 {
-	return s_view_y + s_py * s_view_h / s_desk_h;
+	return s_view_y + ((s_py + 1) * s_view_h - 1) / s_desk_h;
 }
 
 static rect cursor_rect(void)
@@ -285,6 +340,18 @@ static u16 blend(u16 dst, u16 src, u32 alpha)
 	return (u16)((r << 11) | (g << 5) | b);
 }
 
+/* One cursor pixel (index i of the shape) over the pixel under it: opaque, blended or transparent. */
+static u16 cursor_over(u16 under, size_t i)
+{
+	u32 alpha = s_cursor_alpha[i];
+
+	if (alpha >= 250) {
+		return s_cursor_rgb[i];
+	}
+	return alpha != 0 ? blend(under, s_cursor_rgb[i], alpha) : under;
+}
+
+/* Over freshly copied pixels only: drawn twice, its translucent parts would darken. */
 static void draw_cursor(u16 *fb, const rect *on_screen)
 {
 	int ox = screen_x() - s_cursor.hot_x;
@@ -293,14 +360,9 @@ static void draw_cursor(u16 *fb, const rect *on_screen)
 	for (int y = on_screen->y0; y < on_screen->y1; y++) {
 		for (int x = on_screen->x0; x < on_screen->x1; x++) {
 			size_t i = (size_t)(y - oy) * RDP_POINTER_MAX + (size_t)(x - ox);
-			u32 alpha = s_cursor_alpha[i];
 			u16 *pixel = &fb[x * SCREEN_H + (SCREEN_H - 1 - y)];
 
-			if (alpha >= 250) {
-				*pixel = s_cursor_rgb[i];
-			} else if (alpha != 0) {
-				*pixel = blend(*pixel, s_cursor_rgb[i], alpha);
-			}
+			*pixel = cursor_over(*pixel, i);
 		}
 	}
 }
@@ -308,7 +370,7 @@ static void draw_cursor(u16 *fb, const rect *on_screen)
 /* --- Presentation -------------------------------------------------------- */
 
 /* Copy a rectangle of the row-major viewport into the rotated framebuffer, one screen column at a time. */
-static void blit(u16 *fb, const u16 *viewport, const rect *r)
+static void blit(u16 *fb, const u16 *viewport, const rdp_rect *r)
 {
 	for (int x = r->x0; x < r->x1; x++) {
 		u16 *dst = &fb[x * SCREEN_H + (SCREEN_H - r->y1)];
@@ -338,55 +400,177 @@ static u16 *top_framebuffer(void)
 	return fb;
 }
 
+static bool in_rect(const rect *r, int x, int y)
+{
+	return x >= r->x0 && x < r->x1 && y >= r->y0 && y < r->y1;
+}
+
+/*
+ * Check mode: every screen pixel against the viewport, except under the
+ * cursor, which count_cursor_errors() checks, and where the cursor still
+ * covers it from an earlier frame (the part of s_cursor_drawn this frame
+ * did not copy; if that is wrong, the next frame finds it). Caller holds
+ * the viewport. Returns the stale pixels, and their bounds.
+ */
+static u32 count_stale(const u16 *fb, const u16 *viewport, const rdp_region *copied, const rect *cursor,
+	rect *bounds)
+{
+	u32 stale = 0;
+
+	memset(bounds, 0, sizeof(*bounds));
+	for (int x = 0; x < SCREEN_W; x++) {
+		const u16 *column = &fb[x * SCREEN_H + SCREEN_H - 1];
+
+		for (int y = 0; y < SCREEN_H; y++) {
+			if (in_rect(cursor, x, y) || (in_rect(&s_cursor_drawn, x, y) && !rdp_region_contains(copied, x, y))) {
+				continue;
+			}
+			if (column[-y] != viewport[y * SCREEN_W + x]) {
+				rect one = { x, y, x + 1, y + 1 };
+
+				stale++;
+				rect_union(bounds, &one);
+			}
+		}
+	}
+	return stale;
+}
+
+/* Check mode, after the cursor: its pixels on the screen against the cursor drawn once over the viewport. */
+static u32 count_cursor_errors(const u16 *fb, const u16 *viewport, const rect *cursor)
+{
+	int ox = screen_x() - s_cursor.hot_x;
+	int oy = screen_y() - s_cursor.hot_y;
+	u32 errors = 0;
+
+	for (int y = cursor->y0; y < cursor->y1; y++) {
+		for (int x = cursor->x0; x < cursor->x1; x++) {
+			size_t i = (size_t)(y - oy) * RDP_POINTER_MAX + (size_t)(x - ox);
+
+			if (fb[x * SCREEN_H + (SCREEN_H - 1 - y)] != cursor_over(viewport[y * SCREEN_W + x], i)) {
+				errors++;
+			}
+		}
+	}
+	return errors;
+}
+
+/*
+ * Check mode: compare the screen with the viewport and the cursor, log and
+ * count what is wrong, and repair it so each fault is counted once. Caller
+ * holds the viewport; the cursor is drawn already if it was going to be.
+ */
+static void check_frame(u16 *fb, const u16 *viewport, const rdp_region *copied, const rect *cursor)
+{
+	static const rdp_rect all = { 0, 0, SCREEN_W, SCREEN_H };
+	u64 start = diag_now_us();
+	rect bounds;
+	u32 stale = count_stale(fb, viewport, copied, cursor, &bounds);
+	u32 cursor_errors = rect_empty(cursor) ? 0 : count_cursor_errors(fb, viewport, cursor);
+
+	if (stale != 0) {
+		s_stale_frames++;
+		s_stale_pixels += stale;
+		if (s_stale_frames <= CHECK_LOG_MAX) {
+			diag_logf("rdp check: %lu stale pixels in %dx%d at %d,%d (frame %lu), repaired", (unsigned long)stale,
+				bounds.x1 - bounds.x0, bounds.y1 - bounds.y0, bounds.x0, bounds.y0, (unsigned long)s_frames_shown);
+		}
+	}
+	if (cursor_errors != 0) {
+		s_cursor_frames++;
+		s_cursor_pixels += cursor_errors;
+		if (s_cursor_frames <= CHECK_LOG_MAX) {
+			diag_logf("rdp check: %lu cursor pixels wrong in %dx%d at %d,%d (frame %lu), repaired",
+				(unsigned long)cursor_errors, cursor->x1 - cursor->x0, cursor->y1 - cursor->y0, cursor->x0,
+				cursor->y0, (unsigned long)s_frames_shown);
+		}
+	}
+	if (stale != 0 || cursor_errors != 0) {
+		blit(fb, viewport, &all);
+		if (!rect_empty(cursor)) {
+			draw_cursor(fb, cursor);
+		}
+	}
+	time_add(&s_check, diag_now_us() - start);
+}
+
 static void present(void)
 {
 	u16 *fb = top_framebuffer();
 	u64 start = diag_now_us();
+	u64 checked_us = 0;
+	render_stats *stats = &s_render[s_mode];
+	bool check = s_mode == RDP_RENDER_CHECK;
 	const u16 *viewport;
-	rdp_rect changed;
-	rect dirty = { 0, 0, 0, 0 };
+	rdp_region dirty;
 	rect cursor;
+	bool cursor_redraw;
+	size_t count = 0;
 	u32 seq;
 
 	if (fb == NULL) {
 		return;
 	}
 
-	viewport = rdp_viewport_acquire(&changed, &seq);
+	viewport = rdp_viewport_acquire(&dirty, &seq);
 	if (viewport == NULL) {
 		return;
 	}
-
-	if (s_full) {
-		dirty.x1 = SCREEN_W;
-		dirty.y1 = SCREEN_H;
-	} else if (changed.x0 < changed.x1) {
-		dirty.x0 = changed.x0;
-		dirty.y0 = changed.y0;
-		dirty.x1 = changed.x1;
-		dirty.y1 = changed.y1;
+	if (s_full || s_mode == RDP_RENDER_FULL) {
+		rdp_region_fill(&dirty);
 	}
 
 	/* Restore what the cursor covered and draw it again where it is now, whole. */
 	cursor = cursor_rect();
+	cursor_redraw = s_cursor_dirty;
 	if (s_cursor_dirty) {
-		rect_union(&dirty, &s_cursor_drawn);
-		rect_union(&dirty, &cursor);
-	} else if (rect_overlaps(&dirty, &cursor)) {
-		rect_union(&dirty, &cursor);
+		region_add_rect(&dirty, &s_cursor_drawn);
+		region_add_rect(&dirty, &cursor);
 	}
-
-	if (!rect_empty(&dirty)) {
-		blit(fb, viewport, &dirty);
-	}
-	rdp_viewport_release();
-
-	if (!rect_empty(&dirty)) {
-		if (!rect_empty(&cursor)) {
-			draw_cursor(fb, &cursor);
+	for (;;) {
+		if (s_mode == RDP_RENDER_BOX) {
+			region_to_box(&dirty);
 		}
-		time_add(&s_present, diag_now_us() - start);
-		s_present_pixels += (u64)(dirty.x1 - dirty.x0) * (u64)(dirty.y1 - dirty.y0);
+		/* A tile over part of the cursor is copied: copy the rest of it too, and draw it again. */
+		if (cursor_redraw || rect_empty(&cursor) || !region_overlaps_rect(&dirty, &cursor)) {
+			break;
+		}
+		cursor_redraw = true;
+		region_add_rect(&dirty, &cursor);
+	}
+
+	if (!rdp_region_empty(&dirty)) {
+		count = rdp_region_rects(&dirty, s_rects);
+		for (size_t i = 0; i < count; i++) {
+			blit(fb, viewport, &s_rects[i]);
+		}
+	}
+	if (!check) {
+		rdp_viewport_release();
+	}
+
+	if (cursor_redraw && !rect_empty(&cursor)) {
+		draw_cursor(fb, &cursor);
+	}
+
+	if (check) {
+		u64 now = diag_now_ms();
+
+		/* Frames that drew nothing changed nothing; still compare now and then. */
+		if (count > 0 || now - s_check_ms >= CHECK_IDLE_MS) {
+			u64 check_start = diag_now_us();
+
+			s_check_ms = now;
+			check_frame(fb, viewport, &dirty, &cursor);
+			checked_us = diag_now_us() - check_start;
+		}
+		rdp_viewport_release();
+	}
+
+	if (count > 0) {
+		time_add(&stats->present, diag_now_us() - start - checked_us);
+		stats->pixels += rdp_region_pixels(&dirty);
+		stats->rects += count;
 	}
 	s_cursor_drawn = cursor;
 	s_full = false;
@@ -423,23 +607,29 @@ static void check_latency(const rdp_marker *marker)
 		(unsigned long)((now - marker->update_us) / 1000));
 }
 
+static u32 mean_of(const timing *t)
+{
+	return t->count ? (u32)(t->total_us / t->count) : 0;
+}
+
+/* What the current mode drew since the last line. */
 static void log_present(bool final)
 {
-	u32 frames = s_present.count - s_present_logged.count;
-	u64 us = s_present.total_us - s_present_logged.total_us;
-	u64 pixels = s_present_pixels - s_pixels_logged;
-	u32 shown = s_frames_shown - s_frames_logged;
+	const render_stats *now = &s_render[s_mode];
+	u32 frames = now->present.count - s_render_logged.present.count;
+	u64 us = now->present.total_us - s_render_logged.present.total_us;
+	u64 pixels = now->pixels - s_render_logged.pixels;
+	u64 rects = now->rects - s_render_logged.rects;
+	u32 shown = now->frames - s_render_logged.frames;
 
 	if (shown == 0 && !final) {
 		return;
 	}
-	diag_logf("rdp present: %lu of %lu frames drawn, %lu ms, %lu Kpx; flush mean %lu us",
-		(unsigned long)frames, (unsigned long)shown, (unsigned long)((us + 500) / 1000),
-		(unsigned long)(pixels / 1000),
-		(unsigned long)(s_flush.count ? s_flush.total_us / s_flush.count : 0));
-	s_present_logged = s_present;
-	s_pixels_logged = s_present_pixels;
-	s_frames_logged = s_frames_shown;
+	diag_logf("rdp present %s: %lu of %lu frames drawn, %lu ms, %lu Kpx in %lu rects; flush mean %lu us",
+		s_render_names[s_mode], (unsigned long)frames, (unsigned long)shown,
+		(unsigned long)((us + 500) / 1000), (unsigned long)(pixels / 1000), (unsigned long)rects,
+		(unsigned long)mean_of(&s_flush));
+	s_render_logged = *now;
 }
 
 /* --- Input --------------------------------------------------------------- */
@@ -595,9 +785,23 @@ static void type_text(void)
 
 /* --- Public -------------------------------------------------------------- */
 
+/* Back from the HOME Menu, an applet or sleep: whatever ran meanwhile may have drawn on the screen. */
+static void on_apt(APT_HookType hook, void *param)
+{
+	(void)param;
+	if (hook == APTHOOK_ONRESTORE || hook == APTHOOK_ONWAKEUP) {
+		s_resumed = true;
+	}
+}
+
 void rdp_view_reset(void)
 {
+	if (!s_apt_hooked) {
+		aptHook(&s_apt_cookie, on_apt, NULL);
+		s_apt_hooked = true;
+	}
 	s_shown = false;
+	s_resumed = false;
 	s_px = -1;
 	s_py = -1;
 	s_desk_w = 0;
@@ -613,14 +817,17 @@ void rdp_view_reset(void)
 	memset(s_key_held, 0, sizeof(s_key_held));
 	s_presented_seq = 0;
 	s_marker_done = 0;
-	memset(&s_present, 0, sizeof(s_present));
+	memset(s_render, 0, sizeof(s_render));
+	memset(&s_render_logged, 0, sizeof(s_render_logged));
 	memset(&s_flush, 0, sizeof(s_flush));
-	memset(&s_present_logged, 0, sizeof(s_present_logged));
-	s_present_pixels = 0;
-	s_pixels_logged = 0;
 	s_frames_shown = 0;
-	s_frames_logged = 0;
 	s_log_ms = diag_now_ms();
+	memset(&s_check, 0, sizeof(s_check));
+	s_check_ms = 0;
+	s_stale_frames = 0;
+	s_stale_pixels = 0;
+	s_cursor_frames = 0;
+	s_cursor_pixels = 0;
 	s_latency_count = 0;
 	s_latency_total_us = 0;
 	s_latency_max_us = 0;
@@ -655,6 +862,27 @@ bool rdp_view_shown(void)
 	return s_shown;
 }
 
+void rdp_view_cycle_render(void)
+{
+	/* The periodic line covers one mode: close the old one's. */
+	log_present(true);
+	s_mode = (rdp_render_mode)((s_mode + 1) % RDP_RENDER_COUNT);
+	s_render_logged = s_render[s_mode];
+	s_full = true;
+	s_cursor_dirty = true;
+	diag_logf("rdp view: render %s", s_render_names[s_mode]);
+}
+
+rdp_render_mode rdp_view_render(void)
+{
+	return s_mode;
+}
+
+const char *rdp_view_render_name(rdp_render_mode mode)
+{
+	return mode < RDP_RENDER_COUNT ? s_render_names[mode] : "?";
+}
+
 void rdp_view_frame(const rdp_status *st, u32 down, u32 held, u32 up)
 {
 	u64 now = diag_now_ms();
@@ -665,6 +893,13 @@ void rdp_view_frame(const rdp_status *st, u32 down, u32 held, u32 up)
 		return;
 	}
 	s_frames_shown++;
+	s_render[s_mode].frames++;
+	if (s_resumed) {
+		s_resumed = false;
+		s_full = true;
+		s_cursor_dirty = true;
+		diag_logf("rdp view: back from the HOME Menu or sleep, redrawn");
+	}
 	if (s_frames_shown > 1) {
 		/* The previous frame's flush: part of what presenting costs. */
 		time_add(&s_flush, platform_last_flush_us());
@@ -718,6 +953,11 @@ static u32 mean_us(const rdp_timing *t)
 	return t->count ? (u32)(t->total_us / t->count) : 0;
 }
 
+static u32 check_errors(void)
+{
+	return s_stale_frames + s_cursor_frames;
+}
+
 void rdp_view_panel(const rdp_status *st, bool force)
 {
 	static rdp_status last;
@@ -738,7 +978,8 @@ void rdp_view_panel(const rdp_status *st, bool force)
 	gfx = &last.graphics;
 	perf = &gfx->perf;
 	busy = perf->session_ms ? (u32)(perf->rx.total_us / perf->session_ms) : 0;
-	errors = gfx->rects_clipped + gfx->surface_bits + gfx->pointer_errors + perf->send_errors + perf->input_dropped;
+	errors = gfx->rects_clipped + gfx->surface_bits + gfx->pointer_errors + perf->send_errors + perf->input_dropped +
+		check_errors();
 	diag_mem_sample(&mem);
 
 	platform_select_panel();
@@ -750,10 +991,15 @@ void rdp_view_panel(const rdp_status *st, bool force)
 	panel_row(3, "rx %lu.%lu%%  paint %lu cvt %lu copy %lu us", (unsigned long)(busy / 10),
 		(unsigned long)(busy % 10), (unsigned long)mean_us(&perf->paint), (unsigned long)mean_us(&perf->convert),
 		(unsigned long)mean_us(&perf->copy));
-	panel_row(4, "present %lu us (max %lu) flush %lu",
-		(unsigned long)(s_present.count ? s_present.total_us / s_present.count : 0),
-		(unsigned long)s_present.max_us,
-		(unsigned long)(s_flush.count ? s_flush.total_us / s_flush.count : 0));
+	if (s_mode == RDP_RENDER_CHECK) {
+		/* What the comparison costs, and what it found. */
+		panel_row(4, "check %lu us (max %lu) stale %lu", (unsigned long)mean_of(&s_check),
+			(unsigned long)s_check.max_us, (unsigned long)(s_stale_pixels + s_cursor_pixels));
+	} else {
+		panel_row(4, "%s %lu us (max %lu) flush %lu", s_render_names[s_mode],
+			(unsigned long)mean_of(&s_render[s_mode].present), (unsigned long)s_render[s_mode].present.max_us,
+			(unsigned long)mean_of(&s_flush));
+	}
 	if (s_latency_count > 0) {
 		panel_row(5, "input->screen %lu ms (mean %lu, n %lu)", (unsigned long)(s_latency_last_us / 1000),
 			(unsigned long)(s_latency_total_us / s_latency_count / 1000), (unsigned long)s_latency_count);
@@ -782,11 +1028,25 @@ void rdp_view_panel_clear(void)
 void rdp_view_report(void)
 {
 	log_present(true);
-	diag_logf("rdp present %lu x, mean %lu us, max %lu us, %lu Kpx; flush %lu x, mean %lu us, max %lu us",
-		(unsigned long)s_present.count,
-		(unsigned long)(s_present.count ? s_present.total_us / s_present.count : 0),
-		(unsigned long)s_present.max_us, (unsigned long)(s_present_pixels / 1000), (unsigned long)s_flush.count,
-		(unsigned long)(s_flush.count ? s_flush.total_us / s_flush.count : 0), (unsigned long)s_flush.max_us);
+	/* Each mode used this session, for comparison: copying the same session's updates. */
+	for (int mode = 0; mode < RDP_RENDER_COUNT; mode++) {
+		const render_stats *r = &s_render[mode];
+
+		if (r->frames == 0) {
+			continue;
+		}
+		diag_logf("rdp present %-5s %lu of %lu frames, mean %lu us, max %lu us, %lu Kpx in %lu rects",
+			s_render_names[mode], (unsigned long)r->present.count, (unsigned long)r->frames,
+			(unsigned long)mean_of(&r->present), (unsigned long)r->present.max_us, (unsigned long)(r->pixels / 1000),
+			(unsigned long)r->rects);
+	}
+	diag_logf("rdp flush %lu x, mean %lu us, max %lu us", (unsigned long)s_flush.count,
+		(unsigned long)mean_of(&s_flush), (unsigned long)s_flush.max_us);
+	if (s_render[RDP_RENDER_CHECK].frames > 0) {
+		diag_logf("rdp check %lu x, mean %lu us: %lu stale pixels in %lu frames, %lu cursor pixels wrong in %lu frames",
+			(unsigned long)s_check.count, (unsigned long)mean_of(&s_check), (unsigned long)s_stale_pixels,
+			(unsigned long)s_stale_frames, (unsigned long)s_cursor_pixels, (unsigned long)s_cursor_frames);
+	}
 	if (s_latency_count == 0) {
 		diag_logf("rdp latency: no click or key press answered by an update");
 		return;
