@@ -1,6 +1,6 @@
 # Interactive desktop on 3DS (T08)
 
-**Status:** Once the session paints, the remote desktop replaces the status screen on the **400 × 240 top screen**, with the remote cursor drawn over it. The Circle Pad moves the pointer, **A**/**B** are the left and right buttons (held, so drag works), **L**/**R** turn the wheel, the D-pad sends arrow keys, and **X** opens the system keyboard and types the text on the host. Each stage of the graphics path is timed separately (protocol, decode, colour conversion, copy, presentation), and every click or key press measures how long until the next update is on screen. On Linux the unchanged backend and view code drove a FreeRDP NLA server on loopback, under ASan and UBSan: every input type reached the X server, and the presented framebuffer matched the decoded viewport pixel for pixel outside the cursor ([below](#desktop-loopback-check)). **On a New 3DS against the Windows 11 host, the project owner found the desktop rendered correctly and every button worked as expected of an RDP client** ([run 1](#hardware-results)); a desktop larger than 400 × 240 ran off the screen. That is now fixed: larger desktops, offered in the screen's 5:3 shape up to 1200 × 720, are **scaled down to fit** ([below](#larger-desktops-fit-to-the-screen)), and a FreeRDP patch stops it allocating decoders this client never uses, which cut the loopback heap peak at 1200 × 720 from 30.7 MB to 9.9 MB. Logs from a hardware run are still needed for the timing and memory figures and the [go/no-go decision](decision-milestone-a.md).
+**Status:** Once the session paints, the remote desktop replaces the status screen on the **400 × 240 top screen**, with the remote cursor drawn over it. The Circle Pad moves the pointer, **A**/**B** are the left and right buttons (held, so drag works), **L**/**R** turn the wheel, the D-pad sends arrow keys, and **X** opens the system keyboard and types the text on the host. Each stage of the graphics path is timed separately (protocol, decode, colour conversion, copy, presentation), and every click or key press measures how long until the next update is on screen. On Linux the unchanged backend and view code drove a FreeRDP NLA server on loopback, under ASan and UBSan: every input type reached the X server, and the presented framebuffer matched the decoded viewport pixel for pixel outside the cursor ([below](#desktop-loopback-check)). **On a New 3DS against the Windows 11 host, the project owner found the desktop rendered correctly and every button worked as expected of an RDP client** ([run 1](#hardware-results)); a desktop larger than 400 × 240 ran off the screen. That is now fixed: larger desktops, offered in the screen's 5:3 shape up to 1200 × 720, are **scaled down to fit** ([below](#larger-desktops-fit-to-the-screen)), and a FreeRDP patch stops it allocating decoders this client never uses, which cut the loopback heap peak at 1200 × 720 from 30.7 MB to 9.9 MB. A second hardware run confirmed it, and the owner judged **milestone A passed** ([decision record](decision-milestone-a.md)). Logs from a hardware run are still needed for the timing and memory figures.
 **Date:** 19 October 2026
 **Issue:** [T08](https://github.com/soup-bowl/3ds-rdp/issues/8)
 **Scope:** The session surface on the full top screen, the smallest working pointer, left/right click and one keyboard path, timings for each stage, and the evidence for the milestone A decision. Dirty-region presentation and caches are T09; pan, zoom and a larger workspace are T10; the lower-screen keyboard and touch pointer are T10–T12.
@@ -209,7 +209,9 @@ The issue asks for text, scrolling and a moving window on an NLA-required host, 
 - All the button functions worked: pointer, left and right click, wheel, arrow keys and typed text.
 - A desktop larger than 400 × 240 loaded off the screen: only its top-left corner was visible. Fixed by [fit to the screen](#larger-desktops-fit-to-the-screen).
 
-The table below is for the logged run that is still needed.
+**Run 2** (New 3DS, 19 October 2026, the fit-to-screen build; reported by the project owner, no logs posted). Same host. Larger desktops now fit the screen: "Works perfectly, and proves the project works!" On the strength of the two runs the owner judged **milestone A passed** ([decision record](decision-milestone-a.md)).
+
+The table below is for a logged run, still to do, that records the figures.
 
 | Item | Result |
 | --- | --- |
@@ -232,7 +234,7 @@ The table below is for the logged run that is still needed.
 
 ## Open items
 
-- **The hardware run** above, and with it the [milestone A decision](decision-milestone-a.md).
+- **A logged hardware run** for the figures in the table above (the [milestone A decision](decision-milestone-a.md) is made: pass).
 - **Dirty regions:** one bounding box per frame (T09).
 - **Zoom and pan:** larger desktops are only shown scaled to fit; reading small text at 2.5× and 3× needs a 1:1 zoom that pans with the pointer (T10).
 - **Keyboard:** the arrows, Enter and Unicode text are the only keys; no modifiers, shortcuts, function keys or Backspace on the host yet (T10–T12). Typing mistakes can only be fixed in the system keyboard before confirming.

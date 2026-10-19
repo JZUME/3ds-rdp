@@ -1,6 +1,6 @@
 # Milestone A decision record: direct RDP on 3DS
 
-**Status:** **Draft: decision pending the project owner.** Everything up to a decoded desktop is proven on a New 3DS against an unchanged NLA-required Windows 11 host (T05–T07). In the first T08 hardware run the owner found the desktop rendered on the 3DS screen and every 3DS control worked as an RDP client should; logs with the timing and memory figures are still to come. The project owner makes the decision; this record states the criteria, the evidence and the risks, and proposes how to read the hardware run.
+**Status:** **Decided: PASS.** The project owner judged milestone A passed on 19 October 2026, after two T08 hardware runs on a New 3DS against an unchanged NLA-required Windows 11 host: the desktop rendered on the top screen, every 3DS control worked as an RDP client should, and desktops up to 1200 × 720 fitted the screen ("works perfectly, and proves the project works"). Direct, NLA-authenticated RDP on the 3DS is viable; the project continues. The logged timing and memory figures were not posted and remain to be recorded; the decision does not rest on the proposed thresholds [below](#proposed-reading-of-the-t08-hardware-run).
 **Date:** 19 October 2026
 **Issue:** [T08](https://github.com/soup-bowl/3ds-rdp/issues/8)
 **Basis:** [technical-basis.md](technical-basis.md), "Go/no-go experiment" and R1–R5
@@ -9,9 +9,10 @@
 
 | | |
 | --- | --- |
-| Outcome | **Pending** (pass, hold or stop) |
-| Decided by | Project owner |
-| Evidence | T05–T07 hardware runs; T08 loopback; T08 hardware run 1 (owner's report, no logs); a logged run (to do) |
+| Outcome | **Pass** |
+| Decided by | Project owner, 19 October 2026 ([PR discussion](https://github.com/soup-bowl/3ds-rdp/pull/26)) |
+| Evidence | T05–T07 hardware runs; T08 loopback; T08 hardware runs 1 and 2 (owner's reports, no logs) |
+| Still to record | `diag.log` figures from a T08 session: heap limit and peak, `rx`/`paint`/`convert`/`copy`/`present`, input-to-screen latency, and the same at 268 MHz |
 
 The technical basis defines the three outcomes:
 
@@ -33,7 +34,7 @@ The technical basis defines the three outcomes:
 | Visible desktop on the device | Presentation into the top-screen framebuffer; loopback: framebuffer equals the decoded viewport outside the cursor. Hardware: "the desktop renders fine" | [T08](desktop-3ds.md#hardware-results) | **Met on hardware** (owner's report) |
 | Functioning input | Pointer, left/right click, drag, wheel, arrow keys, Enter and Unicode text. Hardware: "all button options work perfectly" and it "operates as I would expect from an RDP client" | T08 | **Met on hardware** (owner's report) |
 | Text, scrolling, moving window | Typed text and the wheel worked on hardware; the logged procedure covers the rest | T08 procedure | **Partly shown**, logs to come |
-| Larger workspace (R1) | Desktops up to 1200 × 720 are scaled to fit the screen; loopback verified against an independent filter. Readable at 2×, not at 3× without zoom (T10) | [T08](desktop-3ds.md#larger-desktops-fit-to-the-screen) | **Loopback only** |
+| Larger workspace (R1) | Desktops up to 1200 × 720 are scaled to fit the screen; loopback verified against an independent filter. Hardware run 2: "works perfectly". Small text needs zoom at 2.5× and 3× (T10) | [T08](desktop-3ds.md#larger-desktops-fit-to-the-screen) | **Met on hardware** for fit (owner's report); zoom is T10 |
 | Memory headroom | Peak heap 14.6 MB at 400 × 240 (T07), 20.3 MB at 800 × 480 (T06), before the codec patch. With it, the loopback peak fell from 15.6 to 8.4 MB at 400 × 240 and from 30.7 to 9.9 MB at 1200 × 720. The heap limit is now logged; not yet known | T06, T07, [T08](desktop-3ds.md#decoders-and-memory) | **Partly known** |
 | CPU headroom | Connection time 1.4–2.2 s; first update 2.2–2.7 s after activation (Windows logging on). Decode, conversion, copy and presentation are now timed separately | T06, T07, T08 | **To measure** |
 | Latency | Input-to-screen probes per click and key | T08 | **To measure** |
@@ -41,7 +42,7 @@ The technical basis defines the three outcomes:
 
 ## Proposed reading of the T08 hardware run
 
-The basis gives no numbers for "enough headroom". Proposed thresholds, for the owner to accept or change:
+The basis gives no numbers for "enough headroom". These thresholds were proposed for reading a logged run; the owner decided on the hardware behaviour instead, so they now serve as targets to check when the figures are logged:
 
 | Measure | Pass | Hold | Stop |
 | --- | --- | --- | --- |
@@ -71,6 +72,8 @@ These stay open whatever the outcome; none of them is covered by milestone A.
 11. **Windows coverage.** One Windows 11 host, edition and build not recorded; no Windows Server or domain account.
 
 ## After the decision
+
+The outcome is **pass**, so the first line applies. The owner has asked about a zoom for the larger desktops; it is part of T10, and nothing seen so far makes memory the obstacle: the full desktop surface is already held (1.65 MiB at 1200 × 720) and a 1:1 view is a 400 × 240 crop of it.
 
 - **Pass:** milestone B (T09 onwards): dirty regions and caches, pan and zoom, the lower-screen keyboard and pointer, durable certificates. Optional VNC work may be considered only after this point (R4).
 - **Hold:** list the bounded experiments, each with its measure and a limit, and repeat the T08 procedure after them.
