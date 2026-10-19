@@ -1,6 +1,6 @@
 # NLA on 3DS (T06)
 
-**Status:** The client authenticates with CredSSP (SPNEGO → NTLMv2) using a user name and password typed on the 3DS, continues through the RDP connection sequence into an active session, and disconnects cleanly when the user presses **B**. Certificates go through an explicit decision path, and a changed certificate is rejected without asking. On Linux, the unchanged backend source was run against a FreeRDP NLA server on loopback, with every case below ([desktop loopback check](#desktop-loopback-check)). **On a New 3DS it authenticated to Windows with NLA and reached an active session three times in a row, with a clean disconnect each time** ([hardware results](#hardware-results)). Still open on hardware: the wrong-password case (the attempt timed out in `tcp` before NLA), two more repeats, and recording the Windows edition and build.
+**Status:** The client authenticates with CredSSP (SPNEGO → NTLMv2) using a user name and password typed on the 3DS, continues through the RDP connection sequence into an active session, and disconnects cleanly when the user presses **B**. Certificates go through an explicit decision path, and a changed certificate is rejected without asking. On Linux, the unchanged backend source was run against a FreeRDP NLA server on loopback, with every case below ([desktop loopback check](#desktop-loopback-check)). **On a New 3DS it authenticated to Windows with NLA and reached an active session three times in a row, with a clean disconnect each time** ([hardware results](#hardware-results)). The project owner accepted this run as meeting T06. The wrong-password case was not reached on hardware (that attempt timed out in `tcp` before NLA). It is covered by the [loopback check](#desktop-loopback-check).
 **Date:** 18 October 2026
 **Issue:** [T06](https://github.com/soup-bowl/3ds-rdp/issues/6)
 **Scope:** Credential entry, CredSSP/NTLMv2, certificate decisions for trusted, self-signed and changed certificates, wrong-password handling, the connection sequence after NLA, and a clean disconnect. Drawing the desktop is T07. Remembered certificate decisions on the SD card are T13.
@@ -158,15 +158,15 @@ The `rdp-wlog.log` lines are as in T05: OpenSSL's legacy provider, the unsupport
 
 **What this shows:** NLA works on hardware against an unchanged NLA-required Windows host, repeatably, and goes on into an active session, within about 20 MB of heap and about 1.5 s of connection time once the certificate is known.
 
-**Still to do for T06:**
-- Retry the wrong-password case. Wait a little after the last session and press **A** for a T02 TCP probe first, to check that the port is reachable.
-- Run two more correct-password attempts (the procedure asks for at least five).
-- Record the Windows edition and build (`winver`), and `qwinsta` after a disconnect.
-- Optionally try **B** at the prompt.
+**Not covered by this run**, and accepted as such for T06:
+- The wrong password on Windows. The loopback check shows `ERRCONNECT_LOGON_FAILURE` and the note for it.
+- Five attempts (three were run).
+- The Windows edition and build, and the host-side session state.
+- A rejected or changed certificate on hardware. The loopback check covers both.
 
 ## Open items
 
-- **Finish the hardware record** ([above](#hardware-results)): wrong password, five attempts in all, Windows edition and build. Correct-password NLA into a session has passed on a New 3DS.
+- **Wrong password on Windows** is untested on hardware ([above](#hardware-results)). Check it when the client next runs against a host.
 - **Why the fourth connect timed out** after three clean sessions. Watch for it in the next run: if it repeats, check whether the host still listens (`netstat -an | findstr 3389`) and whether a T02 TCP probe connects.
 - **Microsoft accounts** sign in with the e-mail address as the user name. If a host rejects that, try `MicrosoftAccount\name@example.com`.
 - **Keyboard shared memory** is not cleared after password entry ([above](#keeping-the-password-secret)).
