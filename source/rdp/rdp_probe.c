@@ -1,11 +1,13 @@
 /*
- * RDP connection probe (T05, T06, T07): one FreeRDP connection to the T02
- * harness's host and port, drawn on the top screen while it runs. It asks
- * for a user name and password first, then shows the stages, the
- * certificate prompt and, once connected, the negotiated graphics and the
- * updates received until B disconnects; Y saves a snapshot of the surface.
- * A summary with timings and heap figures goes to diag; the password never
- * does.
+ * RDP connection probe (T05, T06, T07, T08): one FreeRDP connection to the
+ * T02 harness's host and port, drawn on the top screen while it runs. It
+ * asks for a user name and password first, then shows the stages and the
+ * certificate prompt. Once the session paints, the top screen shows the
+ * remote desktop and the buttons drive its pointer and keyboard
+ * (rdp_view.c); SELECT switches to the status screen with the negotiated
+ * graphics and the updates received. START (or B on the status screen)
+ * disconnects; Y saves a snapshot of the surface. A summary with timings
+ * and heap figures goes to diag; the password never does.
  */
 #include <stdarg.h>
 #include <stdio.h>
@@ -13,8 +15,10 @@
 #include <3ds.h>
 
 #include "diag/diag.h"
+#include "graphics/status.h"
 #include "platform/platform.h"
 #include "rdp/rdp.h"
+#include "rdp_view.h"
 
 /* Top-screen rows owned by the probe while it is active (the harness's area). */
 #define ROW_FIRST 12
@@ -23,6 +27,8 @@
 
 static bool s_active;
 static bool s_reported;
+/* The desktop was shown once by itself; after that only SELECT switches. */
+static bool s_view_started;
 static rdp_target s_target;
 static diag_mem s_mem_start;
 static u32 s_heap_peak;
@@ -32,7 +38,8 @@ static char s_last_user[RDP_USER_MAX];
 
 /*
  * Desktop sizes to ask the host for, smallest first: the top screen, then
- * the fallbacks to try if a host refuses it (T07). Not saved.
+ * larger ones with the same 5:3 shape, which the client scales down to fill
+ * it (T08): 1.5, 2, 2.5 and 3 desktop pixels to a screen pixel. Not saved.
  */
 static const struct {
 	u16 width;
@@ -40,10 +47,10 @@ static const struct {
 	const char *name;
 } s_sizes[] = {
 	{ 400, 240, "400x240" },
-	{ 640, 480, "640x480" },
+	{ 600, 360, "600x360" },
 	{ 800, 480, "800x480" },
-	{ 800, 600, "800x600" },
-	{ 1024, 768, "1024x768" },
+	{ 1000, 600, "1000x600" },
+	{ 1200, 720, "1200x720" },
 };
 static size_t s_size;
 
@@ -200,7 +207,9 @@ static void draw_stages(const rdp_status *st)
 	}
 	clear_rows(y, ROW_LAST - 1);
 	row(ROW_LAST, "%s",
-		st->finished ? "A/B close" : (gfx->active ? "B disconnect   Y snapshot" : (st->connected ? "B disconnect" : "B abort")));
+		st->finished ? "A/B close"
+			     : (gfx->active ? "B disconnect  Y snapshot  SELECT desktop"
+					    : (st->connected ? "B disconnect" : "B abort")));
 }
 
 static void draw(const rdp_status *st)
@@ -255,10 +264,10 @@ static void report(const rdp_status *st)
 			st->user_disconnect ? "by user (clean disconnect)" : "by server or error");
 	}
 	if (gfx->width != 0) {
-		diag_logf("rdp desktop asked %ux%u, negotiated %ux%u %u bpp, %s; viewport %ux%u at 0,0",
+		diag_logf("rdp desktop asked %ux%u, negotiated %ux%u %u bpp, %s; shown %ux%u at %u,%u",
 			s_target.width, s_target.height, gfx->width, gfx->height, gfx->color_depth,
-			gfx->classic ? "classic bitmap updates and orders" : "NOT classic", RDP_VIEWPORT_WIDTH,
-			RDP_VIEWPORT_HEIGHT);
+			gfx->classic ? "classic bitmap updates and orders" : "NOT classic", gfx->view_width,
+			gfx->view_height, gfx->view_x, gfx->view_y);
 		if (gfx->frames > 0) {
 			diag_logf("rdp first update %lu ms after activation, %lu ms from start without user waits; %lu updates",
 				(unsigned long)gfx->first_frame_ms, (unsigned long)(st->connect_ms + gfx->first_frame_ms),
@@ -334,11 +343,14 @@ void rdp_probe_start(const char *host, u16 port, u32 timeout_ms)
 	s_heap_peak = s_mem_start.heap_used;
 	s_global_peak_start = s_mem_start.heap_peak;
 	s_reported = false;
+	s_view_started = false;
 	s_active = true;
+	rdp_view_reset();
 
 	platform_select_top();
 	clear_rows(ROW_FIRST, ROW_LAST);
-	diag_logf("rdp probe %s:%u, desktop %ux%u", s_target.host, s_target.port, s_target.width, s_target.height);
+	diag_logf("rdp probe %s:%u, desktop %ux%u, cpu %s", s_target.host, s_target.port, s_target.width,
+		s_target.height, platform_cpu_name());
 
 	/* rdp_start() wipes the password; the user name is not secret. */
 	rdp_start(&s_target, &credentials);
@@ -347,7 +359,14 @@ void rdp_probe_start(const char *host, u16 port, u32 timeout_ms)
 	draw(&st);
 }
 
-bool rdp_probe_update(u32 keys_down)
+/* Back to the console on the top screen: the status header, then the probe's rows. */
+static void show_status(void)
+{
+	rdp_view_show(false);
+	graphics_draw_status();
+}
+
+bool rdp_probe_update(u32 keys_down, u32 keys_held, u32 keys_up)
 {
 	rdp_status st;
 
@@ -365,11 +384,15 @@ bool rdp_probe_update(u32 keys_down)
 			rdp_decide_certificate(RDP_CERT_REJECT);
 		}
 	} else if (st.finished) {
+		if (rdp_view_shown()) {
+			show_status();
+		}
 		if (!s_reported) {
 			report(&st);
+			rdp_view_report();
 			s_reported = true;
 		}
-		if (keys_down & (KEY_A | KEY_B)) {
+		if (keys_down & (KEY_A | KEY_B | KEY_START)) {
 			diag_mem mem;
 
 			rdp_finish();
@@ -377,17 +400,39 @@ bool rdp_probe_update(u32 keys_down)
 			diag_logf("rdp context freed, heap %luK (start %luK)", (unsigned long)(mem.heap_used / 1024),
 				(unsigned long)(s_mem_start.heap_used / 1024));
 			s_active = false;
+			rdp_view_panel_clear();
 			platform_select_top();
-			clear_rows(ROW_FIRST, ROW_LAST);
+			consoleClear();
 			return false;
+		}
+	} else if (keys_down & KEY_START) {
+		rdp_abort();
+	} else if (rdp_view_shown()) {
+		if (keys_down & KEY_SELECT) {
+			show_status();
+		} else {
+			if (keys_down & KEY_Y) {
+				rdp_request_snapshot();
+			}
+			rdp_view_frame(&st, keys_down, keys_held, keys_up);
 		}
 	} else if (keys_down & KEY_B) {
 		rdp_abort();
+	} else if (st.graphics.active && ((keys_down & KEY_SELECT) || (!s_view_started && st.graphics.frames > 0))) {
+		/* The desktop replaces the status screen at the first update, and on SELECT. */
+		s_view_started = true;
+		rdp_view_show(true);
+		rdp_view_frame(&st, 0, 0, 0);
 	} else if ((keys_down & KEY_Y) && st.graphics.active) {
 		rdp_request_snapshot();
 	}
 
-	draw(&st);
+	if (st.graphics.width != 0) {
+		rdp_view_panel(&st, false);
+	}
+	if (!rdp_view_shown()) {
+		draw(&st);
+	}
 	return true;
 }
 
@@ -404,6 +449,7 @@ void rdp_probe_shutdown(void)
 	rdp_get_status(&st);
 	if (!s_reported) {
 		report(&st);
+		rdp_view_report();
 	}
 	diag_pump();
 	s_active = false;

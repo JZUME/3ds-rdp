@@ -9,6 +9,9 @@
 #include "diag/diag.h"
 #include "platform/platform.h"
 
+/* Set by libctru at startup: the size of the heap malloc() draws from (T08 headroom). */
+extern u32 __ctru_heap_size;
+
 /* Rotate to diag.log.1 once the log passes this size so the SD file stays bounded. */
 #define DIAG_LOG_MAX_BYTES (256 * 1024)
 
@@ -56,6 +59,11 @@ u64 diag_now_ms(void)
 	return svcGetSystemTick() / (u64)(SYSCLOCK_ARM11 / 1000);
 }
 
+u64 diag_now_us(void)
+{
+	return svcGetSystemTick() / (u64)(SYSCLOCK_ARM11 / 1000000);
+}
+
 void diag_mem_sample(diag_mem *out)
 {
 	struct mallinfo info = mallinfo();
@@ -100,10 +108,10 @@ bool diag_init(void)
 	}
 
 	if (s_log != NULL) {
-		fprintf(s_log, "\n=== %s %s (%s) %s, %s ===\n", APP_NAME, APP_VERSION, APP_MILESTONE, stamp,
-			platform_is_new_3ds() ? "New 3DS" : "Old 3DS");
-		fprintf(s_log, "mem start heap %luK arena %luK linear free %luK\n", mem.heap_used / 1024,
-			mem.heap_arena / 1024, mem.linear_free / 1024);
+		fprintf(s_log, "\n=== %s %s (%s) %s, %s, cpu %s ===\n", APP_NAME, APP_VERSION, APP_MILESTONE, stamp,
+			platform_is_new_3ds() ? "New 3DS" : "Old 3DS", platform_cpu_name());
+		fprintf(s_log, "mem start heap %luK arena %luK linear free %luK, heap limit %luK\n", mem.heap_used / 1024,
+			mem.heap_arena / 1024, mem.linear_free / 1024, (unsigned long)(__ctru_heap_size / 1024));
 		fflush(s_log);
 	}
 
