@@ -128,9 +128,9 @@ FreeRDP's shadow server is not Windows: it sends only bitmap updates, at its own
 ## Hardware test procedure
 
 1. Build with `scripts/freerdp-3ds-build.sh` (or download the `freerdp-3ds` CI artifact) and copy `3ds-rdp.3dsx` to `sdmc:/3ds/`.
-2. Use the stock Windows host from T06, with NLA required and no other Remote Desktop setting changed. Record the edition and build (`winver`).
+2. Use the stock Windows host from T06, with NLA required and no other Remote Desktop setting changed. Record the edition and build (`winver`). The client sends no input until T08, and the host's own mouse and keyboard do not reach the RDP session (the console shows the lock screen while it is connected). So updates during the session can only come from something that changes by itself. Before connecting, sign in at the host as the same user and leave something like that open: Task Manager on the **Performance** tab (its graphs redraw every second) or a page with a running clock. A Windows client hands that session over to the RDP connection, so it stays running.
 3. Set the host with **X**. Check that the harness shows `SELECT RDP probe  400x240`. Press **SELECT**, enter the user name and password, accept the certificate.
-4. Expected: `session` with `result ACTIVE in … ms, 1st update +… ms`, `gfx 400x240 16bpp classic, asked 400x240` (or the size and depth the host chose), and the `upd` counts rising. Move the mouse on the host or open a window so updates arrive. Press **Y** and wait for `saved on request`. Press **B** after about 30 s, then **A** to close.
+4. Expected: `session` with `result ACTIVE in … ms, 1st update +… ms`, `gfx 400x240 16bpp classic, asked 400x240` (or the size and depth the host chose), and the `upd` counts rising as the open window redraws. Press **Y** and wait for `saved on request`. Press **B** after about 30 s, then **A** to close.
 5. If the host does not accept 400 × 240 (the connection fails in `session`, or `gfx` shows a different size), press **→** to step up and repeat step 3 for each size until one works. Record each result.
 6. Repeat step 3 at 400 × 240 (or the smallest working size) four more times, ending each with **B**. Then once at 800 × 480, to compare memory and timings.
 7. Exit with **START** and copy `diag.log`, `rdp-wlog.log`, `desktop.bmp`, `viewport.bmp` and `pointer.bmp` from `sdmc:/3ds/3ds-rdp/`. Check that the BMPs show the real Windows desktop, and that the password is in neither log. Record the results below.
@@ -161,7 +161,7 @@ FreeRDP's shadow server is not Windows: it sends only bitmap updates, at its own
 
 **What this shows:** an unchanged NLA-required Windows 11 host accepts the 3DS top-screen size, negotiates the classic path at 16 bpp, and sends a real desktop update over RDP that the client decodes into its bounded surface and viewport without buffer errors, within about 14.6 MB of heap.
 
-**Still to record:** repeated sessions and a reconnect; the snapshot time with the 64 KiB buffer; the Windows edition and build; a busier desktop (window moves, scrolling) to see whether Windows uses drawing orders.
+**Still to record:** repeated sessions and a reconnect; the snapshot time with the 64 KiB buffer; the Windows edition and build; a session with something redrawing (for example Task Manager's graphs) to see whether Windows uses drawing orders. Window moves, scrolling and typing need input, which is T08.
 
 ## Open items
 
