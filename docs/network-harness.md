@@ -12,7 +12,8 @@ The `.3dsx` contains a TCP probe used to check 3DS networking before FreeRDP is 
 | **X** | Edit host (software keyboard) |
 | **Y** | Edit port (number pad) |
 | **L** | Toggle connect mode (non-blocking / blocking) for this session only |
-| **SELECT** | RDP probe to the same host and port: asks for credentials, then connects through FreeRDP with NLA into a session (T05, T06, [nla-3ds.md](nla-3ds.md)). Only in the build from `scripts/freerdp-3ds-build.sh` |
+| **SELECT** | RDP probe to the same host and port: asks for credentials, then connects through FreeRDP with NLA into a session (T05, T06, [nla-3ds.md](nla-3ds.md)) that receives classic graphics (T07, [graphics-3ds.md](graphics-3ds.md)). Only in the build from `scripts/freerdp-3ds-build.sh` |
+| **←** / **→** | Desktop size the RDP probe asks for: 400 × 240, 640 × 480, 800 × 480, 800 × 600, 1024 × 768. Kept until the app exits |
 | **START** | Exit |
 
 The top screen shows the configuration, the last result and run progress. While a non-blocking connect is waiting, its status line counts up to the timeout. If the counter stops moving, a socket call has stalled. The bottom screen shows the log as it is written.

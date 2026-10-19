@@ -1,8 +1,9 @@
 /*
- * RDP connection probe (T05, T06): one FreeRDP connection to the T02
+ * RDP connection probe (T05, T06, T07): one FreeRDP connection to the T02
  * harness's host and port, drawn on the top screen while it runs. It asks
  * for a user name and password first, then shows the stages, the
- * certificate prompt and, once connected, the session until B disconnects.
+ * certificate prompt and, once connected, the negotiated graphics and the
+ * updates received until B disconnects; Y saves a snapshot of the surface.
  * A summary with timings and heap figures goes to diag; the password never
  * does.
  */
@@ -29,6 +30,23 @@ static u32 s_global_peak_start;
 /* Pre-fills the next prompt. Kept in memory only, never saved. */
 static char s_last_user[RDP_USER_MAX];
 
+/*
+ * Desktop sizes to ask the host for, smallest first: the top screen, then
+ * the fallbacks to try if a host refuses it (T07). Not saved.
+ */
+static const struct {
+	u16 width;
+	u16 height;
+	const char *name;
+} s_sizes[] = {
+	{ 400, 240, "400x240" },
+	{ 640, 480, "640x480" },
+	{ 800, 480, "800x480" },
+	{ 800, 600, "800x600" },
+	{ 1024, 768, "1024x768" },
+};
+static size_t s_size;
+
 bool rdp_probe_available(void)
 {
 	return true;
@@ -42,6 +60,19 @@ const char *rdp_probe_backend(void)
 bool rdp_probe_active(void)
 {
 	return s_active;
+}
+
+void rdp_probe_cycle_size(int step)
+{
+	const size_t count = sizeof(s_sizes) / sizeof(s_sizes[0]);
+
+	s_size = (s_size + count + (step < 0 ? count - 1 : 1)) % count;
+	diag_logf("rdp desktop size %s", s_sizes[s_size].name);
+}
+
+const char *rdp_probe_size_name(void)
+{
+	return s_sizes[s_size].name;
 }
 
 static void row(int y, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
@@ -108,6 +139,7 @@ static void draw_cert(const rdp_status *st)
 
 static void draw_stages(const rdp_status *st)
 {
+	const rdp_graphics *gfx = &st->graphics;
 	int y = ROW_FIRST + 2;
 	diag_mem mem;
 
@@ -133,21 +165,42 @@ static void draw_stages(const rdp_status *st)
 	diag_mem_sample(&mem);
 	row(y++, "cert   %s", st->cert_result[0] ? st->cert_result : "-");
 	row(y++, "sec    %s", st->security[0] ? st->security : "-");
-	row(y++, "state  %s", st->state[0] ? st->state : "-");
+	/* Once the host has sent its Demand Active, the negotiated graphics replace the state. */
+	if (gfx->width != 0) {
+		row(y++, "gfx    %ux%u %ubpp %s, asked %ux%u", gfx->width, gfx->height, gfx->color_depth,
+			gfx->classic ? "classic" : "NOT classic", s_target.width, s_target.height);
+	} else {
+		row(y++, "state  %s", st->state[0] ? st->state : "-");
+	}
 	row(y++, "heap   %luK, peak %luK (start %luK)", (unsigned long)(mem.heap_used / 1024),
 		(unsigned long)(s_heap_peak / 1024), (unsigned long)(s_mem_start.heap_used / 1024));
 	row(y++, "time   %lu ms", (unsigned long)st->elapsed_ms);
 	if (st->finished) {
 		row(y++, "result %s", st->connected ? (st->user_disconnect ? "connected, disconnected" : st->error_name)
 						    : st->error_name);
+	} else if (st->connected && gfx->frames > 0) {
+		row(y++, "result ACTIVE in %lu ms, 1st update +%lu ms", (unsigned long)st->connect_ms,
+			(unsigned long)gfx->first_frame_ms);
 	} else if (st->connected) {
-		row(y++, "result SESSION ACTIVE in %lu ms", (unsigned long)st->connect_ms);
+		row(y++, "result SESSION ACTIVE in %lu ms, no update yet", (unsigned long)st->connect_ms);
 	} else {
 		row(y++, "%s", "");
 	}
-	row(y++, "%s", st->note);
+	if (st->note[0] != '\0' || gfx->width == 0) {
+		row(y++, "%s", st->note);
+	} else {
+		row(y++, "%s", gfx->snapshot_pending ? "writing snapshot..." : gfx->snapshot_note);
+	}
+	if (gfx->width != 0) {
+		u32 errors = gfx->rects_clipped + gfx->surface_bits + gfx->pointer_errors;
+
+		row(y++, "upd    %lu, bmp %lu, ord %lu, ptr %lu%s", (unsigned long)gfx->frames,
+			(unsigned long)gfx->bitmap_updates, (unsigned long)gfx->orders, (unsigned long)gfx->pointer_shapes,
+			errors ? " ERR" : "");
+	}
 	clear_rows(y, ROW_LAST - 1);
-	row(ROW_LAST, "%s", st->finished ? "A/B close" : (st->connected ? "B disconnect" : "B abort"));
+	row(ROW_LAST, "%s",
+		st->finished ? "A/B close" : (gfx->active ? "B disconnect   Y snapshot" : (st->connected ? "B disconnect" : "B abort")));
 }
 
 static void draw(const rdp_status *st)
@@ -180,6 +233,7 @@ static void sample_heap(void)
 /* One summary for the log: what the issue asks T05 to record. */
 static void report(const rdp_status *st)
 {
+	const rdp_graphics *gfx = &st->graphics;
 	diag_mem mem;
 	rdp_stage failed = st->stage;
 	/* A session the user ended ends with ERRCONNECT_CONNECT_CANCELLED, which is still a success. */
@@ -199,6 +253,21 @@ static void report(const rdp_status *st)
 	if (st->connected) {
 		diag_logf("rdp connect %lu ms without user waits; session ended %s", (unsigned long)st->connect_ms,
 			st->user_disconnect ? "by user (clean disconnect)" : "by server or error");
+	}
+	if (gfx->width != 0) {
+		diag_logf("rdp desktop asked %ux%u, negotiated %ux%u %u bpp, %s; viewport %ux%u at 0,0",
+			s_target.width, s_target.height, gfx->width, gfx->height, gfx->color_depth,
+			gfx->classic ? "classic bitmap updates and orders" : "NOT classic", RDP_VIEWPORT_WIDTH,
+			RDP_VIEWPORT_HEIGHT);
+		if (gfx->frames > 0) {
+			diag_logf("rdp first update %lu ms after activation, %lu ms from start without user waits; %lu updates",
+				(unsigned long)gfx->first_frame_ms, (unsigned long)(st->connect_ms + gfx->first_frame_ms),
+				(unsigned long)gfx->frames);
+		} else {
+			diag_logf("rdp NO desktop update received");
+		}
+		diag_logf("rdp buffer errors: %lu rects outside the surface, %lu surface bits, %lu pointer shapes not decoded",
+			(unsigned long)gfx->rects_clipped, (unsigned long)gfx->surface_bits, (unsigned long)gfx->pointer_errors);
 	}
 	diag_logf("rdp time %lu ms (user waits %lu ms), heap start %luK peak %luK (sampled) end %luK, arena %luK",
 		(unsigned long)st->elapsed_ms, (unsigned long)st->wait_ms, (unsigned long)(s_mem_start.heap_used / 1024),
@@ -258,6 +327,8 @@ void rdp_probe_start(const char *host, u16 port, u32 timeout_ms)
 	snprintf(s_target.host, sizeof(s_target.host), "%s", host);
 	s_target.port = port;
 	s_target.timeout_ms = timeout_ms;
+	s_target.width = s_sizes[s_size].width;
+	s_target.height = s_sizes[s_size].height;
 
 	diag_mem_sample(&s_mem_start);
 	s_heap_peak = s_mem_start.heap_used;
@@ -267,7 +338,7 @@ void rdp_probe_start(const char *host, u16 port, u32 timeout_ms)
 
 	platform_select_top();
 	clear_rows(ROW_FIRST, ROW_LAST);
-	diag_logf("rdp probe %s:%u", s_target.host, s_target.port);
+	diag_logf("rdp probe %s:%u, desktop %ux%u", s_target.host, s_target.port, s_target.width, s_target.height);
 
 	/* rdp_start() wipes the password; the user name is not secret. */
 	rdp_start(&s_target, &credentials);
@@ -312,6 +383,8 @@ bool rdp_probe_update(u32 keys_down)
 		}
 	} else if (keys_down & KEY_B) {
 		rdp_abort();
+	} else if ((keys_down & KEY_Y) && st.graphics.active) {
+		rdp_request_snapshot();
 	}
 
 	draw(&st);

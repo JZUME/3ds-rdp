@@ -3,6 +3,8 @@
 **Status:** The FreeRDP core (`libfreerdp3`), the client library (`libfreerdp-client3`), WinPR and OpenSSL cross-compile with devkitARM and link into `3ds-rdp.3dsx`. The app has a client entry point, a `TCPConnect` callback built on the T02 connect, an explicit certificate decision and a connection thread. It runs a probe through TCP → X.224 → TLS → NLA and stops when NLA asks for credentials (T06). The same backend source was run on Linux against a FreeRDP NLA server on loopback ([below](#desktop-loopback-check)). **On a New 3DS it reached `nla` against Windows and GNOME Remote Desktop** ([hardware results](#hardware-results)).
 
 > **T06 update:** credentials, NLA, the session stage and the certificate decision path have moved on. See [nla-3ds.md](nla-3ds.md). The tables below describe the client as T05 left it.
+>
+> **T07 update:** the graphics settings, the desktop size and the GDI callbacks moved to `source/rdp/rdp_graphics.c`. See [graphics-3ds.md](graphics-3ds.md).
 
 **Date:** 18 October 2026
 **Issue:** [T05](https://github.com/soup-bowl/3ds-rdp/issues/5)

@@ -28,6 +28,16 @@ void rdp_probe_start(const char *host, u16 port, u32 timeout_ms)
 	diag_logf("RDP probe needs scripts/freerdp-3ds-build.sh");
 }
 
+void rdp_probe_cycle_size(int step)
+{
+	(void)step;
+}
+
+const char *rdp_probe_size_name(void)
+{
+	return "-";
+}
+
 bool rdp_probe_update(u32 keys_down)
 {
 	(void)keys_down;

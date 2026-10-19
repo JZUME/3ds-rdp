@@ -1,6 +1,7 @@
 /*
- * FreeRDP client backend (T05, T06): client entry point, settings, transport
- * and certificate callbacks, credentials, and the connection thread.
+ * FreeRDP client backend (T05, T06, T07): client entry point, settings, transport
+ * and certificate callbacks, credentials, and the connection thread. The
+ * graphics callbacks (T07) are in rdp_graphics.c.
  *
  * Threads: rdp_start(), rdp_get_status(), rdp_decide_certificate(),
  * rdp_abort() and rdp_finish() are called by the main thread. Every FreeRDP
@@ -23,6 +24,7 @@
 #include "diag/diag.h"
 #include "platform/net.h"
 #include "rdp/rdp.h"
+#include "rdp_graphics.h"
 
 #include <openssl/crypto.h>
 #include <winpr/synch.h>
@@ -30,7 +32,6 @@
 #include <winpr/wlog.h>
 #include <freerdp/client.h>
 #include <freerdp/freerdp.h>
-#include <freerdp/gdi/gdi.h>
 #include <freerdp/settings.h>
 #include <freerdp/transport_io.h>
 
@@ -44,10 +45,6 @@
 
 /* libctru's pthread default is 32 KiB; TLS and NLA run deeper than that. */
 #define RDP_THREAD_STACK (256 * 1024)
-
-/* First test resolution from docs/technical-basis.md; T07 decides. */
-#define RDP_DESKTOP_WIDTH 800
-#define RDP_DESKTOP_HEIGHT 480
 
 /* How long a session event wait may block before re-checking for an abort. */
 #define RDP_EVENT_WAIT_MS 100
@@ -522,6 +519,11 @@ static void rdp_state_changed(void *context, const StateChangedEventArgs *e)
 
 	diag_logf("state %s", freerdp_state_string(e->newState));
 
+	/* FreeRDP has read the host's Demand Active and is about to write the Confirm Active. */
+	if (e->newState == CONNECTION_STATE_CAPABILITIES_EXCHANGE_CONFIRM_ACTIVE) {
+		rdp_graphics_confirm_active(rdp_context->settings);
+	}
+
 	/* CredSSP has completed once MCS starts: record what was negotiated. */
 	if (first_mcs) {
 		UINT32 protocol = freerdp_settings_get_uint32(rdp_context->settings, FreeRDP_SelectedProtocol);
@@ -542,22 +544,19 @@ static BOOL rdp_pre_connect(freerdp *instance)
 	return TRUE;
 }
 
-/* Only reached with a session (T06+). The RGB565 surface matches the planned display path. */
+/* Reached once the session is active, with the size the host chose in its Demand Active. */
 static BOOL rdp_post_connect(freerdp *instance)
 {
-	if (!gdi_init(instance, PIXEL_FORMAT_RGB16)) {
-		set_note("gdi_init failed");
+	if (!rdp_graphics_start(instance)) {
+		set_note("GDI surface not set up");
 		return FALSE;
 	}
-	diag_logf("rdp: session active, GDI %ux%u RGB565",
-		(unsigned)freerdp_settings_get_uint32(instance->context->settings, FreeRDP_DesktopWidth),
-		(unsigned)freerdp_settings_get_uint32(instance->context->settings, FreeRDP_DesktopHeight));
 	return TRUE;
 }
 
 static void rdp_post_disconnect(freerdp *instance)
 {
-	gdi_free(instance);
+	rdp_graphics_stop(instance);
 }
 
 static BOOL rdp_client_new(freerdp *instance, rdpContext *context)
@@ -616,12 +615,6 @@ static bool apply_settings(rdpSettings *settings, const rdp_target *target)
 		{ FreeRDP_AudioPlayback, FALSE },
 		{ FreeRDP_AudioCapture, FALSE },
 		{ FreeRDP_RedirectClipboard, FALSE },
-		/* Classic bitmap updates and orders only (T07). */
-		{ FreeRDP_SupportGraphicsPipeline, FALSE },
-		{ FreeRDP_RemoteFxCodec, FALSE },
-		{ FreeRDP_NSCodec, FALSE },
-		{ FreeRDP_GfxH264, FALSE },
-		{ FreeRDP_GfxAVC444, FALSE },
 	};
 
 	for (size_t i = 0; i < sizeof(bools) / sizeof(bools[0]); i++) {
@@ -637,16 +630,14 @@ static bool apply_settings(rdpSettings *settings, const rdp_target *target)
 	 * and the connection fails at capabilities exchange (seen in T06).
 	 */
 	return freerdp_settings_set_uint32(settings, FreeRDP_MultitransportFlags, 0) &&
+		rdp_graphics_settings(settings, target->width, target->height) &&
 		freerdp_settings_set_string(settings, FreeRDP_ServerHostname, target->host) &&
 		freerdp_settings_set_uint32(settings, FreeRDP_ServerPort, target->port) &&
 		freerdp_settings_set_uint32(settings, FreeRDP_TcpConnectTimeout, target->timeout_ms) &&
 		freerdp_settings_set_string(settings, FreeRDP_ConfigPath, RDP_CONFIG_PATH) &&
 		freerdp_settings_set_string(settings, FreeRDP_ClientHostname, RDP_CLIENT_NAME) &&
 		freerdp_settings_set_string(settings, FreeRDP_ComputerName, RDP_CLIENT_NAME) &&
-		freerdp_settings_set_uint32(settings, FreeRDP_KeyboardLayout, 0x0409) &&
-		freerdp_settings_set_uint32(settings, FreeRDP_ColorDepth, 16) &&
-		freerdp_settings_set_uint32(settings, FreeRDP_DesktopWidth, RDP_DESKTOP_WIDTH) &&
-		freerdp_settings_set_uint32(settings, FreeRDP_DesktopHeight, RDP_DESKTOP_HEIGHT);
+		freerdp_settings_set_uint32(settings, FreeRDP_KeyboardLayout, 0x0409);
 }
 
 /* FreeRDP and WinPR log to their own file next to diag.log. */
@@ -706,6 +697,7 @@ static void run_session(rdpContext *context)
 		if (!freerdp_check_event_handles(context)) {
 			break;
 		}
+		rdp_graphics_poll(context);
 	}
 }
 
@@ -773,6 +765,7 @@ static DWORD WINAPI rdp_thread(LPVOID arg)
 			diag_logf("rdp: server ended the session: %s (0x%08lX)", freerdp_get_error_info_string(info),
 				(unsigned long)info);
 		}
+		rdp_graphics_finish(context);
 	}
 
 	freerdp_disconnect(instance);
@@ -867,12 +860,14 @@ bool rdp_start(const rdp_target *target, rdp_credentials *credentials)
 		InitializeCriticalSection(&s_lock);
 		s_lock_ready = true;
 	}
-	if (s_context != NULL) {
+	if (s_context != NULL || target->width < RDP_DESKTOP_MIN || target->width > RDP_DESKTOP_MAX ||
+		target->height < RDP_DESKTOP_MIN || target->height > RDP_DESKTOP_MAX) {
 		rdp_wipe(credentials->password, sizeof(credentials->password));
 		return false;
 	}
 
 	memset(&s_status, 0, sizeof(s_status));
+	rdp_graphics_reset();
 	s_target = *target;
 	s_start_ms = diag_now_ms();
 	s_stage_start_ms = s_start_ms;
@@ -941,7 +936,7 @@ bool rdp_start(const rdp_target *target, rdp_credentials *credentials)
 
 	diag_logf("rdp: %s", rdp_backend_version());
 	diag_logf("rdp: %s:%u, NLA only, %ux%u 16 bpp, tcp timeout %lu ms", target->host, target->port,
-		RDP_DESKTOP_WIDTH, RDP_DESKTOP_HEIGHT, (unsigned long)target->timeout_ms);
+		target->width, target->height, (unsigned long)target->timeout_ms);
 
 	/* WinPR's CreateThread, so per-thread state is freed when it exits (T04). */
 	s_thread = CreateThread(NULL, RDP_THREAD_STACK, rdp_thread, s_context, 0, NULL);
@@ -967,6 +962,7 @@ void rdp_get_status(rdp_status *out)
 		out->stage_ms[s_status.stage] = since(s_stage_start_ms);
 	}
 	LeaveCriticalSection(&s_lock);
+	rdp_graphics_get(&out->graphics);
 }
 
 void rdp_decide_certificate(rdp_cert_decision decision)

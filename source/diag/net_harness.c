@@ -170,7 +170,10 @@ void net_harness_draw(void)
 
 	printf("\x1b[21;2HA probe once     R run x%-3lu   B stop", (unsigned long)s_config.attempts);
 	printf("\x1b[22;2HX edit host      Y edit port  L connect mode");
-	printf("\x1b[23;2HSELECT RDP probe%-14s START exit", rdp_probe_available() ? " (to TLS)" : " (not built)");
+	printf("\x1b[23;2HSELECT RDP probe  %-12s START exit", rdp_probe_available() ? rdp_probe_size_name() : "(not built)");
+	if (rdp_probe_available()) {
+		printf("\x1b[24;2H</> RDP desktop size");
+	}
 	printf("\x1b[25;2Hlog  %s", DIAG_LOG_PATH);
 }
 
@@ -358,6 +361,8 @@ void net_harness_update(u32 keys_down, u32 keys_held)
 	} else if (keys_down & KEY_L) {
 		s_blocking = !s_blocking;
 		diag_logf("connect mode %s (this session only)", s_blocking ? "blocking" : "nonblocking");
+	} else if (keys_down & (KEY_DLEFT | KEY_DRIGHT)) {
+		rdp_probe_cycle_size((keys_down & KEY_DRIGHT) ? 1 : -1);
 	} else {
 		return;
 	}
