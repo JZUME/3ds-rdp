@@ -94,7 +94,7 @@ The screen and the summary in `diag.log` also show:
 - The heap at start, the sampled peak and the end, the arena, and after the context is freed (as in T05). A new checkpoint, `rdp heap session active`, is logged once the session is up.
 - How the session ended: by the user (a clean disconnect: FreeRDP sends the user-requested Disconnect Provider Ultimatum) or by the server, with the server's error info (`freerdp_error_info()`) logged.
 
-`gdi_init()` (RGB565, 800 × 480) runs in `PostConnect`, so FreeRDP decodes the host's updates into a 750 KiB GDI surface during the session. Nothing is drawn on the 3DS screen yet (T07).
+`gdi_init()` (RGB565, 800 × 480) runs in `PostConnect`, so FreeRDP decodes the host's updates into a 750 KiB GDI surface during the session. Nothing is drawn on the 3DS screen yet. T07 changes the size, the advertised graphics and what is done with the surface: see [graphics-3ds.md](graphics-3ds.md).
 
 ## Desktop loopback check
 
