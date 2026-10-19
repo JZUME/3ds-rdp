@@ -7,6 +7,7 @@
 
 #include "diag/diag.h"
 #include "diag/net_harness.h"
+#include "graphics/status.h"
 #include "platform/net.h"
 #include "platform/platform.h"
 #include "rdp/rdp.h"
@@ -172,7 +173,7 @@ void net_harness_draw(void)
 	printf("\x1b[22;2HX edit host      Y edit port  L connect mode");
 	printf("\x1b[23;2HSELECT RDP probe  %-12s START exit", rdp_probe_available() ? rdp_probe_size_name() : "(not built)");
 	if (rdp_probe_available()) {
-		printf("\x1b[24;2H</> RDP desktop size");
+		printf("\x1b[24;2H</> RDP desktop size%s", platform_is_new_3ds() ? "   ^/v CPU speed" : "");
 	}
 	printf("\x1b[25;2Hlog  %s", DIAG_LOG_PATH);
 }
@@ -363,6 +364,11 @@ void net_harness_update(u32 keys_down, u32 keys_held)
 		diag_logf("connect mode %s (this session only)", s_blocking ? "blocking" : "nonblocking");
 	} else if (keys_down & (KEY_DLEFT | KEY_DRIGHT)) {
 		rdp_probe_cycle_size((keys_down & KEY_DRIGHT) ? 1 : -1);
+	} else if ((keys_down & (KEY_DUP | KEY_DDOWN)) && platform_is_new_3ds()) {
+		/* 268 MHz without the L2 cache approximates an Old 3DS's CPU (T08). */
+		platform_set_fast_cpu(!platform_fast_cpu());
+		diag_logf("cpu %s", platform_cpu_name());
+		graphics_draw_status();
 	} else {
 		return;
 	}

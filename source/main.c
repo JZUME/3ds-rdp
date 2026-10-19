@@ -40,12 +40,14 @@ int main(int argc, char **argv)
 		platform_begin_frame();
 		down = platform_keys_down();
 
-		if (down & KEY_START) {
+		/* During an RDP session START disconnects instead (T08). */
+		if ((down & KEY_START) && !rdp_probe_active()) {
 			break;
 		}
 
 		if (rdp_probe_active()) {
-			if (!rdp_probe_update(down)) {
+			if (!rdp_probe_update(down, platform_keys_held(), platform_keys_up())) {
+				graphics_draw_status();
 				net_harness_draw();
 			}
 		} else if (down & KEY_SELECT) {

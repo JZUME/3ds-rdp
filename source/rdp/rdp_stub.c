@@ -38,9 +38,11 @@ const char *rdp_probe_size_name(void)
 	return "-";
 }
 
-bool rdp_probe_update(u32 keys_down)
+bool rdp_probe_update(u32 keys_down, u32 keys_held, u32 keys_up)
 {
 	(void)keys_down;
+	(void)keys_held;
+	(void)keys_up;
 	return false;
 }
 

@@ -14,6 +14,7 @@ void graphics_draw_status(void)
 	printf("\x1b[4;2H%s", APP_MILESTONE);
 	printf("\x1b[6;2Htop screen  400 x 240");
 	printf("\x1b[7;2Hmodel       %s", platform_is_new_3ds() ? "New 3DS" : "Old 3DS");
+	printf("\x1b[8;2Hcpu         %-24s", platform_cpu_name());
 	printf("\x1b[9;2HDirect RDP client (NLA gate).");
 	printf("\x1b[10;2H%.48s", rdp_probe_backend());
 }

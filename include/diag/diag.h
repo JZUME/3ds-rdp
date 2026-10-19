@@ -33,6 +33,8 @@ bool diag_init(void);
 void diag_exit(void);
 
 u64 diag_now_ms(void);
+/* Microseconds from the same system tick, for profiling (T08). */
+u64 diag_now_us(void);
 void diag_mem_sample(diag_mem *out);
 
 void diag_logf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
