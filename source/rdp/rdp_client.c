@@ -1,6 +1,6 @@
 /*
- * FreeRDP client backend (T05): client entry point, settings, transport and
- * certificate callbacks, and the connection thread.
+ * FreeRDP client backend (T05, T06): client entry point, settings, transport
+ * and certificate callbacks, credentials, and the connection thread.
  *
  * Threads: rdp_start(), rdp_get_status(), rdp_decide_certificate(),
  * rdp_abort() and rdp_finish() are called by the main thread. Every FreeRDP
@@ -52,6 +52,14 @@
 /* How long a session event wait may block before re-checking for an abort. */
 #define RDP_EVENT_WAIT_MS 100
 
+/* Certificates accepted since the app started; never written to the SD card. */
+#define RDP_TRUSTED_MAX 8
+
+/* [MS-RDPBCGR] 2.2.1.2.1 selectedProtocol; FreeRDP keeps its names private. */
+#define RDP_PROTOCOL_SSL 0x00000001
+#define RDP_PROTOCOL_HYBRID 0x00000002
+#define RDP_PROTOCOL_HYBRID_EX 0x00000008
+
 typedef struct {
 	rdpClientContext common;
 } rdp3ds_context;
@@ -67,6 +75,16 @@ static rdp_cert_decision s_decision;
 static rdpTransportIo s_default_io;
 static u64 s_start_ms;
 static u64 s_stage_start_ms;
+static bool s_cert_decided; /* a callback decided the certificate on this connection */
+
+typedef struct {
+	u16 port;
+	char host[RDP_HOST_MAX];
+	char fingerprint[RDP_FINGERPRINT_MAX];
+} trusted_cert;
+
+static trusted_cert s_trusted[RDP_TRUSTED_MAX];
+static size_t s_trusted_next;
 
 static u32 since(u64 start)
 {
@@ -238,12 +256,16 @@ static int rdp_tcp_connect(rdpContext *context, rdpSettings *settings, const cha
 	return fd;
 }
 
-/* Wraps the default TLS connect only to time it and mark the stage. */
+/*
+ * Wraps the default TLS connect to time it and mark the stages. FreeRDP
+ * starts CredSSP as soon as this returns, so success opens the NLA stage.
+ */
 static BOOL rdp_tls_connect(rdpTransport *transport)
 {
 	BOOL ok;
 
 	stage_enter(RDP_STAGE_TLS);
+	s_cert_decided = false;
 	ok = s_default_io.TLSConnect(transport);
 	if (!ok) {
 		EnterCriticalSection(&s_lock);
@@ -251,7 +273,27 @@ static BOOL rdp_tls_connect(rdpTransport *transport)
 			snprintf(s_status.note, sizeof(s_status.note), "TLS handshake failed (see %s)", RDP_WLOG_FILE);
 		}
 		LeaveCriticalSection(&s_lock);
+		return ok;
 	}
+
+	/*
+	 * No callback: OpenSSL verified the chain and name, the store had it, or
+	 * this is a reconnect inside the same connection and FreeRDP matched the
+	 * certificate accepted earlier (it keeps it in the settings).
+	 */
+	if (!s_cert_decided) {
+		bool first;
+
+		EnterCriticalSection(&s_lock);
+		first = s_status.cert_result[0] == '\0';
+		if (first) {
+			snprintf(s_status.cert_result, sizeof(s_status.cert_result), "trusted (CA chain or store)");
+		}
+		LeaveCriticalSection(&s_lock);
+		diag_logf("%s", first ? "cert trusted by CA chain or certificate store, no prompt"
+				      : "cert unchanged since accepted on this connection");
+	}
+	stage_enter(RDP_STAGE_NLA);
 	return ok;
 }
 
@@ -262,46 +304,107 @@ static void copy_text(char *dst, size_t size, const char *src)
 	snprintf(dst, size, "%s", src != NULL ? src : "");
 }
 
+static void set_cert_result(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+
+static void set_cert_result(const char *fmt, ...)
+{
+	va_list args;
+
+	EnterCriticalSection(&s_lock);
+	va_start(args, fmt);
+	vsnprintf(s_status.cert_result, sizeof(s_status.cert_result), fmt, args);
+	va_end(args);
+	LeaveCriticalSection(&s_lock);
+}
+
+static trusted_cert *find_trusted(const char *host, UINT16 port)
+{
+	for (size_t i = 0; i < RDP_TRUSTED_MAX; i++) {
+		if (s_trusted[i].host[0] != '\0' && s_trusted[i].port == port && strcmp(s_trusted[i].host, host) == 0) {
+			return &s_trusted[i];
+		}
+	}
+	return NULL;
+}
+
+static void remember_trusted(const char *host, UINT16 port, const char *fingerprint)
+{
+	trusted_cert *entry = find_trusted(host, port);
+
+	if (entry == NULL) {
+		entry = &s_trusted[s_trusted_next];
+		s_trusted_next = (s_trusted_next + 1) % RDP_TRUSTED_MAX;
+	}
+	entry->port = port;
+	copy_text(entry->host, sizeof(entry->host), host);
+	copy_text(entry->fingerprint, sizeof(entry->fingerprint), fingerprint);
+}
+
+/* A changed certificate is never offered to the user: the connection is refused. */
+static DWORD reject_changed(const char *host, UINT16 port, const char *fingerprint, const char *old_fingerprint,
+	const char *why)
+{
+	diag_logf("cert CHANGED for %s:%u (%s): rejected without a prompt", host, port, why);
+	diag_logf("cert sha256 %s", fingerprint);
+	diag_logf("cert old %s", old_fingerprint);
+	set_note("certificate CHANGED (%s): rejected", why);
+	set_cert_result("rejected: changed (%s)", why);
+	return 0;
+}
+
 /*
- * Development decision for T05: show the certificate and wait for the user
- * to accept it for this connection or reject it. There is deliberately no
- * accept-all setting, and nothing is stored (T13 adds remembered decisions).
+ * The explicit decision for an untrusted (for example self-signed)
+ * certificate. A certificate the user accepted earlier in this run is
+ * accepted again; a different one for the same host and port is a changed
+ * certificate and is rejected. Otherwise the user decides. Nothing is
+ * written to FreeRDP's certificate store (T13 adds remembered decisions).
  */
 static DWORD ask_certificate(const char *host, UINT16 port, const char *common_name, const char *subject,
-	const char *issuer, const char *fingerprint, const char *old_fingerprint, DWORD flags)
+	const char *issuer, const char *fingerprint, DWORD flags)
 {
 	rdp_cert_info *cert = &s_status.cert;
-	bool changed = (flags & VERIFY_CERT_FLAG_CHANGED) != 0 || old_fingerprint != NULL;
+	bool is_pem = (flags & VERIFY_CERT_FLAG_FP_IS_PEM) != 0;
 	rdp_cert_decision decision = RDP_CERT_REJECT;
+	const trusted_cert *known;
 	u64 asked = diag_now_ms();
 	bool aborted;
+	u32 waited;
+
+	s_cert_decided = true;
+	host = host != NULL ? host : "";
+	fingerprint = fingerprint != NULL ? fingerprint : "";
+
+	known = is_pem ? NULL : find_trusted(host, port);
+	if (known != NULL && strcmp(known->fingerprint, fingerprint) == 0) {
+		diag_logf("cert for %s:%u accepted earlier in this run, sha256 %s", host, port, fingerprint);
+		set_cert_result("accepted earlier in this run");
+		return 2;
+	}
+	if (known != NULL) {
+		return reject_changed(host, port, fingerprint, known->fingerprint, "since accepted in this run");
+	}
 
 	EnterCriticalSection(&s_lock);
 	memset(cert, 0, sizeof(*cert));
-	cert->changed = changed;
 	cert->mismatch = (flags & VERIFY_CERT_FLAG_MISMATCH) != 0;
-	cert->is_pem = (flags & VERIFY_CERT_FLAG_FP_IS_PEM) != 0;
+	cert->is_pem = is_pem;
 	cert->port = port;
 	copy_text(cert->host, sizeof(cert->host), host);
 	copy_text(cert->common_name, sizeof(cert->common_name), common_name);
 	copy_text(cert->subject, sizeof(cert->subject), subject);
 	copy_text(cert->issuer, sizeof(cert->issuer), issuer);
-	copy_text(cert->fingerprint, sizeof(cert->fingerprint), cert->is_pem ? "(PEM, see log)" : fingerprint);
-	copy_text(cert->old_fingerprint, sizeof(cert->old_fingerprint), old_fingerprint);
+	copy_text(cert->fingerprint, sizeof(cert->fingerprint), is_pem ? "(PEM, see log)" : fingerprint);
 	s_decision = RDP_CERT_REJECT;
 	ResetEvent(s_decision_event);
 	s_status.cert_pending = true;
 	LeaveCriticalSection(&s_lock);
 
-	diag_logf("cert %s%s%s for %s:%u", changed ? "CHANGED" : "untrusted", cert->mismatch ? ", name mismatch" : "",
-		cert->is_pem ? ", PEM" : "", cert->host, port);
+	diag_logf("cert untrusted%s%s for %s:%u", cert->mismatch ? ", name mismatch" : "", is_pem ? ", PEM" : "",
+		cert->host, port);
 	diag_logf("cert cn %s", cert->common_name);
 	diag_logf("cert subject %s", cert->subject);
 	diag_logf("cert issuer %s", cert->issuer);
 	diag_logf("cert sha256 %s", cert->fingerprint);
-	if (changed) {
-		diag_logf("cert old %s", cert->old_fingerprint);
-	}
 
 	/* Wait for the main thread, but never past an abort. */
 	while (WaitForSingleObject(s_decision_event, RDP_EVENT_WAIT_MS) == WAIT_TIMEOUT) {
@@ -312,48 +415,63 @@ static DWORD ask_certificate(const char *host, UINT16 port, const char *common_n
 
 	/* An abort also signals the event (as a rejection); keep its note. */
 	aborted = freerdp_shall_disconnect_context(s_context);
+	waited = since(asked);
 
 	EnterCriticalSection(&s_lock);
 	if (!aborted && WaitForSingleObject(s_decision_event, 0) == WAIT_OBJECT_0) {
 		decision = s_decision;
 	}
 	s_status.cert_pending = false;
-	if (decision != RDP_CERT_ACCEPT_ONCE && !aborted) {
+	s_status.wait_ms += waited;
+	if (decision != RDP_CERT_ACCEPT && !aborted) {
 		snprintf(s_status.note, sizeof(s_status.note), "certificate rejected");
 	}
+	snprintf(s_status.cert_result, sizeof(s_status.cert_result), "%s",
+		decision == RDP_CERT_ACCEPT ? "accepted by user" : (aborted ? "aborted at prompt" : "rejected by user"));
 	LeaveCriticalSection(&s_lock);
 
-	diag_stage("cert", decision == RDP_CERT_ACCEPT_ONCE, since(asked), "%s",
-		decision == RDP_CERT_ACCEPT_ONCE ? "accepted for this connection" : (aborted ? "aborted" : "rejected"));
+	if (decision == RDP_CERT_ACCEPT && !is_pem) {
+		remember_trusted(host, port, fingerprint);
+	}
 
-	/* 2: accept for this session only; 0: reject. */
-	return decision == RDP_CERT_ACCEPT_ONCE ? 2 : 0;
+	diag_stage("cert", decision == RDP_CERT_ACCEPT, waited, "%s",
+		decision == RDP_CERT_ACCEPT ? "accepted until exit" : (aborted ? "aborted" : "rejected"));
+
+	/* 2: accept for this session only (FreeRDP stores nothing); 0: reject. */
+	return decision == RDP_CERT_ACCEPT ? 2 : 0;
 }
 
 static DWORD rdp_verify_certificate(freerdp *instance, const char *host, UINT16 port, const char *common_name,
 	const char *subject, const char *issuer, const char *fingerprint, DWORD flags)
 {
 	(void)instance;
-	return ask_certificate(host, port, common_name, subject, issuer, fingerprint, NULL, flags);
+	return ask_certificate(host, port, common_name, subject, issuer, fingerprint, flags);
 }
 
+/* FreeRDP's store has a different certificate for this host: always rejected. */
 static DWORD rdp_verify_changed_certificate(freerdp *instance, const char *host, UINT16 port,
 	const char *common_name, const char *subject, const char *issuer, const char *new_fingerprint,
 	const char *old_subject, const char *old_issuer, const char *old_fingerprint, DWORD flags)
 {
 	(void)instance;
+	(void)common_name;
+	(void)subject;
+	(void)issuer;
 	(void)old_subject;
 	(void)old_issuer;
-	return ask_certificate(host, port, common_name, subject, issuer, new_fingerprint,
-		old_fingerprint != NULL ? old_fingerprint : "", flags | VERIFY_CERT_FLAG_CHANGED);
+	(void)flags;
+	s_cert_decided = true;
+	return reject_changed(host != NULL ? host : "", port, new_fingerprint != NULL ? new_fingerprint : "",
+		old_fingerprint != NULL ? old_fingerprint : "", "certificate store");
 }
 
 /* --- Authentication and session callbacks ------------------------------- */
 
 /*
- * NLA asks for credentials here once TLS is up. Credential entry is T06, so
- * T05 declines; FreeRDP then ends the connection as cancelled. The pointers
- * are left untouched.
+ * Credentials are set before connecting, so FreeRDP only calls this when
+ * they are missing or the server asks again. Prompting here would hold the
+ * server's CredSSP exchange open while the user types, so decline; FreeRDP
+ * then ends the connection as cancelled. The pointers are left untouched.
  */
 static BOOL rdp_authenticate(freerdp *instance, char **username, char **password, char **domain,
 	rdp_auth_reason reason)
@@ -363,9 +481,8 @@ static BOOL rdp_authenticate(freerdp *instance, char **username, char **password
 	(void)password;
 	(void)domain;
 
-	stage_enter(RDP_STAGE_NLA);
-	set_note("NLA wants credentials (reason %d): stopping, entry is T06", (int)reason);
-	diag_logf("rdp: NLA requested credentials; T05 stops here");
+	set_note("credentials requested again (reason %d): stopping", (int)reason);
+	diag_logf("rdp: FreeRDP asked for credentials (reason %d); declined", (int)reason);
 	return FALSE;
 }
 
@@ -377,16 +494,43 @@ static int rdp_logon_error_info(freerdp *instance, UINT32 data, UINT32 type)
 	return 1;
 }
 
+static const char *protocol_name(UINT32 protocol)
+{
+	switch (protocol) {
+	case RDP_PROTOCOL_HYBRID:
+		return "HYBRID (CredSSP)";
+	case RDP_PROTOCOL_HYBRID_EX:
+		return "HYBRID_EX (CredSSP, EUA)";
+	case RDP_PROTOCOL_SSL:
+		return "SSL (TLS only)";
+	case 0:
+		return "RDP (standard security)";
+	default:
+		return "unknown";
+	}
+}
+
 static void rdp_state_changed(void *context, const StateChangedEventArgs *e)
 {
-	(void)context;
+	rdpContext *rdp_context = context;
+	bool first_mcs;
 
 	EnterCriticalSection(&s_lock);
 	copy_text(s_status.state, sizeof(s_status.state), freerdp_state_string(e->newState));
+	first_mcs = e->newState >= CONNECTION_STATE_MCS_CREATE_REQUEST && s_status.stage < RDP_STAGE_SESSION;
 	LeaveCriticalSection(&s_lock);
 
 	diag_logf("state %s", freerdp_state_string(e->newState));
-	if (e->newState >= CONNECTION_STATE_MCS_CREATE_REQUEST) {
+
+	/* CredSSP has completed once MCS starts: record what was negotiated. */
+	if (first_mcs) {
+		UINT32 protocol = freerdp_settings_get_uint32(rdp_context->settings, FreeRDP_SelectedProtocol);
+
+		EnterCriticalSection(&s_lock);
+		snprintf(s_status.security, sizeof(s_status.security), "%s", protocol_name(protocol));
+		LeaveCriticalSection(&s_lock);
+		diag_logf("rdp: NLA complete, security 0x%08lX %s, NTLMv2 through SPNEGO", (unsigned long)protocol,
+			protocol_name(protocol));
 		stage_enter(RDP_STAGE_SESSION);
 	}
 }
@@ -486,7 +630,14 @@ static bool apply_settings(rdpSettings *settings, const rdp_target *target)
 		}
 	}
 
-	return freerdp_settings_set_string(settings, FreeRDP_ServerHostname, target->host) &&
+	/*
+	 * The default multitransport flags are still sent in the client's GCC
+	 * data when SupportMultitransport is off. A server then sends its
+	 * multitransport request on a message channel the client never joined,
+	 * and the connection fails at capabilities exchange (seen in T06).
+	 */
+	return freerdp_settings_set_uint32(settings, FreeRDP_MultitransportFlags, 0) &&
+		freerdp_settings_set_string(settings, FreeRDP_ServerHostname, target->host) &&
 		freerdp_settings_set_uint32(settings, FreeRDP_ServerPort, target->port) &&
 		freerdp_settings_set_uint32(settings, FreeRDP_TcpConnectTimeout, target->timeout_ms) &&
 		freerdp_settings_set_string(settings, FreeRDP_ConfigPath, RDP_CONFIG_PATH) &&
@@ -558,30 +709,77 @@ static void run_session(rdpContext *context)
 	}
 }
 
+/* Our words for the errors an NLA logon can end with; NULL for anything else. */
+static const char *logon_error_text(UINT32 error)
+{
+	switch (error) {
+	case FREERDP_ERROR_CONNECT_LOGON_FAILURE:
+	case FREERDP_ERROR_CONNECT_WRONG_PASSWORD:
+		return "logon failed: wrong user name or password";
+	case FREERDP_ERROR_AUTHENTICATION_FAILED:
+		return "NLA authentication failed (see " RDP_WLOG_FILE ")";
+	case FREERDP_ERROR_CONNECT_ACCESS_DENIED:
+		return "access denied: user may not log on remotely";
+	case FREERDP_ERROR_CONNECT_ACCOUNT_LOCKED_OUT:
+		return "account locked out";
+	case FREERDP_ERROR_CONNECT_ACCOUNT_DISABLED:
+		return "account disabled";
+	case FREERDP_ERROR_CONNECT_ACCOUNT_EXPIRED:
+		return "account expired";
+	case FREERDP_ERROR_CONNECT_ACCOUNT_RESTRICTION:
+		return "account restriction (blank password?)";
+	case FREERDP_ERROR_CONNECT_PASSWORD_EXPIRED:
+	case FREERDP_ERROR_CONNECT_PASSWORD_MUST_CHANGE:
+		return "password expired or must change";
+	case FREERDP_ERROR_CONNECT_LOGON_TYPE_NOT_GRANTED:
+		return "logon type not granted";
+	case FREERDP_ERROR_CONNECT_NO_OR_MISSING_CREDENTIALS:
+		return "no credentials";
+	default:
+		return NULL;
+	}
+}
+
 static DWORD WINAPI rdp_thread(LPVOID arg)
 {
 	rdpContext *context = arg;
 	freerdp *instance = context->instance;
 	BOOL connected = freerdp_connect(instance);
 	UINT32 error = freerdp_get_last_error(context);
+	const char *logon_text;
+	bool user_disconnect = false;
 	rdp_stage stage;
 	bool ok;
 	u32 ms;
 
 	EnterCriticalSection(&s_lock);
 	s_status.connected = connected;
+	if (connected) {
+		s_status.connect_ms = since(s_start_ms) - s_status.wait_ms;
+	}
 	LeaveCriticalSection(&s_lock);
 
 	if (connected) {
 		stage_enter(RDP_STAGE_SESSION);
+		diag_logf("rdp: connected in %lu ms (without user waits)", (unsigned long)s_status.connect_ms);
+		log_heap("session active");
 		run_session(context);
 		error = freerdp_get_last_error(context);
+		/* rdp_abort() in a session: freerdp_disconnect() sends the user-requested ultimatum. */
+		user_disconnect = error == FREERDP_ERROR_CONNECT_CANCELLED;
+		if (!user_disconnect) {
+			UINT32 info = freerdp_error_info(instance);
+
+			diag_logf("rdp: server ended the session: %s (0x%08lX)", freerdp_get_error_info_string(info),
+				(unsigned long)info);
+		}
 	}
 
 	freerdp_disconnect(instance);
 	log_heap("after disconnect");
 
-	ok = connected && error == FREERDP_ERROR_SUCCESS;
+	ok = connected && (error == FREERDP_ERROR_SUCCESS || user_disconnect);
+	logon_text = logon_error_text(error);
 
 	EnterCriticalSection(&s_lock);
 	stage = s_status.stage;
@@ -589,14 +787,21 @@ static DWORD WINAPI rdp_thread(LPVOID arg)
 	s_status.stage_ms[stage] = ms;
 	s_status.stage_ok[stage] = ok;
 	s_status.error = error;
+	s_status.user_disconnect = user_disconnect;
 	copy_text(s_status.error_name, sizeof(s_status.error_name), freerdp_get_last_error_name(error));
+	if (user_disconnect) {
+		snprintf(s_status.note, sizeof(s_status.note), "disconnected by user");
+	} else if (logon_text != NULL && !connected) {
+		snprintf(s_status.note, sizeof(s_status.note), "%s", logon_text);
+	}
 	s_status.elapsed_ms = since(s_start_ms);
 	s_status.running = false;
 	s_status.finished = true;
 	LeaveCriticalSection(&s_lock);
 
 	diag_stage(rdp_stage_name(stage), ok, ms, "%s",
-		error == FREERDP_ERROR_SUCCESS ? "ended" : freerdp_get_last_error_name(error));
+		user_disconnect ? "disconnected by user"
+				: (error == FREERDP_ERROR_SUCCESS ? "ended" : freerdp_get_last_error_name(error)));
 	return 0;
 }
 
@@ -614,17 +819,56 @@ static bool fail_setup(const char *what)
 	return false;
 }
 
-bool rdp_start(const rdp_target *target)
+void rdp_wipe(void *buffer, size_t size)
+{
+	volatile unsigned char *p = buffer;
+
+	while (size-- > 0) {
+		*p++ = 0;
+	}
+}
+
+/*
+ * "DOMAIN\user" becomes a domain and a user. Anything else, including a
+ * Microsoft account or UPN ("user@domain"), is passed as the user name with
+ * no domain, which NTLM accepts.
+ */
+static bool apply_credentials(rdpSettings *settings, const rdp_credentials *credentials)
+{
+	const char *user = credentials->user;
+	const char *slash = strchr(user, '\\');
+	char domain[RDP_USER_MAX];
+
+	domain[0] = '\0';
+	if (slash != NULL) {
+		snprintf(domain, sizeof(domain), "%.*s", (int)(slash - user), user);
+		user = slash + 1;
+	}
+	if (user[0] == '\0' || credentials->password[0] == '\0') {
+		return false;
+	}
+
+	diag_logf("rdp: user %s%s%s", domain, domain[0] ? "\\" : "", user);
+
+	/* FreeRDP copies these and clears them with winpr_zfree() when the context is freed. */
+	return freerdp_settings_set_string(settings, FreeRDP_Username, user) &&
+		freerdp_settings_set_string(settings, FreeRDP_Domain, domain[0] ? domain : NULL) &&
+		freerdp_settings_set_string(settings, FreeRDP_Password, credentials->password);
+}
+
+bool rdp_start(const rdp_target *target, rdp_credentials *credentials)
 {
 	RDP_CLIENT_ENTRY_POINTS entry;
 	rdpTransportIo io;
 	const rdpTransportIo *current;
+	bool credentials_ok;
 
 	if (!s_lock_ready) {
 		InitializeCriticalSection(&s_lock);
 		s_lock_ready = true;
 	}
 	if (s_context != NULL) {
+		rdp_wipe(credentials->password, sizeof(credentials->password));
 		return false;
 	}
 
@@ -642,12 +886,14 @@ bool rdp_start(const rdp_target *target)
 	 * at the app's directory; ConfigPath is still set explicitly below.
 	 */
 	if (getenv("HOME") == NULL && setenv("HOME", RDP_CONFIG_PATH, 0) != 0) {
+		rdp_wipe(credentials->password, sizeof(credentials->password));
 		return fail_setup("could not set HOME");
 	}
 
 	if (s_decision_event == NULL) {
 		s_decision_event = CreateEventA(NULL, TRUE, FALSE, NULL);
 		if (s_decision_event == NULL) {
+			rdp_wipe(credentials->password, sizeof(credentials->password));
 			return fail_setup("no decision event");
 		}
 	}
@@ -656,13 +902,21 @@ bool rdp_start(const rdp_target *target)
 	log_heap("before context");
 	s_context = freerdp_client_context_new(&entry);
 	if (s_context == NULL) {
+		rdp_wipe(credentials->password, sizeof(credentials->password));
 		return fail_setup("freerdp_client_context_new failed");
 	}
 	log_heap("after context");
 
+	credentials_ok = apply_credentials(s_context->settings, credentials);
+	rdp_wipe(credentials->password, sizeof(credentials->password));
+
 	if (!apply_settings(s_context->settings, target)) {
 		rdp_finish();
 		return fail_setup("settings rejected");
+	}
+	if (!credentials_ok) {
+		rdp_finish();
+		return fail_setup("credentials incomplete or rejected");
 	}
 
 	/* Replace only the connect, and wrap the TLS step to time it. */

@@ -1,7 +1,10 @@
 /*
- * RDP connection probe (T05): one FreeRDP connection to the T02 harness's
- * host and port, drawn on the top screen while it runs. Stages, the
- * certificate prompt and a summary with heap figures go to diag.
+ * RDP connection probe (T05, T06): one FreeRDP connection to the T02
+ * harness's host and port, drawn on the top screen while it runs. It asks
+ * for a user name and password first, then shows the stages, the
+ * certificate prompt and, once connected, the session until B disconnects.
+ * A summary with timings and heap figures goes to diag; the password never
+ * does.
  */
 #include <stdarg.h>
 #include <stdio.h>
@@ -23,6 +26,8 @@ static rdp_target s_target;
 static diag_mem s_mem_start;
 static u32 s_heap_peak;
 static u32 s_global_peak_start;
+/* Pre-fills the next prompt. Kept in memory only, never saved. */
+static char s_last_user[RDP_USER_MAX];
 
 bool rdp_probe_available(void)
 {
@@ -90,18 +95,14 @@ static void draw_cert(const rdp_status *st)
 	const rdp_cert_info *cert = &st->cert;
 	int y = ROW_FIRST + 2;
 
-	row(y++, "SERVER CERTIFICATE: %s%s", cert->changed ? "CHANGED since last time" : "not trusted",
-		cert->mismatch ? ", name mismatch" : "");
+	row(y++, "SERVER CERTIFICATE: not trusted%s", cert->mismatch ? ", name mismatch" : "");
 	row(y++, "host   %s:%u", cert->host, cert->port);
 	row(y++, "cn     %s", cert->common_name);
 	y = wrap(y, ROW_FIRST + 7, "issuer", cert->issuer);
 	y = fingerprint(y, ROW_LAST - 3, "sha256 fingerprint", cert->fingerprint);
-	if (cert->changed) {
-		y = fingerprint(y, ROW_LAST - 3, "previous fingerprint", cert->old_fingerprint);
-	}
 	clear_rows(y, ROW_LAST - 3);
 	row(ROW_LAST - 2, "Check the fingerprint on the host first.");
-	row(ROW_LAST - 1, "A accept for this connection only");
+	row(ROW_LAST - 1, "A accept until exit (not saved)");
 	row(ROW_LAST, "B reject");
 }
 
@@ -130,18 +131,23 @@ static void draw_stages(const rdp_status *st)
 	}
 
 	diag_mem_sample(&mem);
+	row(y++, "cert   %s", st->cert_result[0] ? st->cert_result : "-");
+	row(y++, "sec    %s", st->security[0] ? st->security : "-");
 	row(y++, "state  %s", st->state[0] ? st->state : "-");
 	row(y++, "heap   %luK, peak %luK (start %luK)", (unsigned long)(mem.heap_used / 1024),
 		(unsigned long)(s_heap_peak / 1024), (unsigned long)(s_mem_start.heap_used / 1024));
 	row(y++, "time   %lu ms", (unsigned long)st->elapsed_ms);
 	if (st->finished) {
-		row(y++, "result %s", st->connected ? "connected" : st->error_name);
+		row(y++, "result %s", st->connected ? (st->user_disconnect ? "connected, disconnected" : st->error_name)
+						    : st->error_name);
+	} else if (st->connected) {
+		row(y++, "result SESSION ACTIVE in %lu ms", (unsigned long)st->connect_ms);
 	} else {
 		row(y++, "%s", "");
 	}
 	row(y++, "%s", st->note);
 	clear_rows(y, ROW_LAST - 1);
-	row(ROW_LAST, "%s", st->finished ? "A/B close" : "B abort");
+	row(ROW_LAST, "%s", st->finished ? "A/B close" : (st->connected ? "B disconnect" : "B abort"));
 }
 
 static void draw(const rdp_status *st)
@@ -176,25 +182,64 @@ static void report(const rdp_status *st)
 {
 	diag_mem mem;
 	rdp_stage failed = st->stage;
-	bool ok = st->connected && st->error == 0;
+	/* A session the user ended ends with ERRCONNECT_CONNECT_CANCELLED, which is still a success. */
+	bool ok = st->connected && (st->error == 0 || st->user_disconnect);
 
 	sample_heap();
 	diag_mem_sample(&mem);
 	diag_logf("rdp result: %s, furthest stage %s%s%s", ok ? "connected" : "FAIL", rdp_stage_name(failed),
 		ok ? "" : ", failed there: ", ok ? "" : (st->note[0] ? st->note : st->error_name));
 	diag_logf("rdp error 0x%08lX %s", (unsigned long)st->error, st->error_name);
+	diag_logf("rdp cert %s; security %s", st->cert_result[0] ? st->cert_result : "-",
+		st->security[0] ? st->security : "-");
 	for (int stage = 0; stage <= (int)st->stage && stage < RDP_STAGE_COUNT; stage++) {
 		diag_logf("rdp   %-8s %-4s %lu ms", rdp_stage_name(stage),
 			(stage < (int)st->stage || st->stage_ok[stage]) ? "ok" : "FAIL", (unsigned long)st->stage_ms[stage]);
 	}
-	diag_logf("rdp time %lu ms, heap start %luK peak %luK (sampled) end %luK, arena %luK",
-		(unsigned long)st->elapsed_ms, (unsigned long)(s_mem_start.heap_used / 1024),
+	if (st->connected) {
+		diag_logf("rdp connect %lu ms without user waits; session ended %s", (unsigned long)st->connect_ms,
+			st->user_disconnect ? "by user (clean disconnect)" : "by server or error");
+	}
+	diag_logf("rdp time %lu ms (user waits %lu ms), heap start %luK peak %luK (sampled) end %luK, arena %luK",
+		(unsigned long)st->elapsed_ms, (unsigned long)st->wait_ms, (unsigned long)(s_mem_start.heap_used / 1024),
 		(unsigned long)(s_heap_peak / 1024), (unsigned long)(mem.heap_used / 1024),
 		(unsigned long)(mem.heap_arena / 1024));
 }
 
+/*
+ * The system keyboard, before anything connects, so the server's CredSSP
+ * exchange never waits on typing. "DOMAIN\user" and "user@domain" work;
+ * a local account is just its name.
+ */
+static bool ask_credentials(rdp_credentials *credentials)
+{
+	SwkbdState kbd;
+
+	memset(credentials, 0, sizeof(*credentials));
+
+	swkbdInit(&kbd, SWKBD_TYPE_WESTERN, 2, RDP_USER_MAX - 1);
+	swkbdSetHintText(&kbd, "User (DOMAIN\\user or user@domain)");
+	swkbdSetInitialText(&kbd, s_last_user);
+	swkbdSetValidation(&kbd, SWKBD_NOTBLANK_NOTEMPTY, 0, 0);
+	if (swkbdInputText(&kbd, credentials->user, sizeof(credentials->user)) != SWKBD_BUTTON_CONFIRM) {
+		return false;
+	}
+	snprintf(s_last_user, sizeof(s_last_user), "%s", credentials->user);
+
+	swkbdInit(&kbd, SWKBD_TYPE_WESTERN, 2, RDP_PASSWORD_MAX - 1);
+	swkbdSetHintText(&kbd, "Password");
+	swkbdSetPasswordMode(&kbd, SWKBD_PASSWORD_HIDE_DELAY);
+	swkbdSetValidation(&kbd, SWKBD_NOTEMPTY, 0, 0);
+	if (swkbdInputText(&kbd, credentials->password, sizeof(credentials->password)) != SWKBD_BUTTON_CONFIRM) {
+		rdp_wipe(credentials->password, sizeof(credentials->password));
+		return false;
+	}
+	return true;
+}
+
 void rdp_probe_start(const char *host, u16 port, u32 timeout_ms)
 {
+	rdp_credentials credentials;
 	rdp_status st;
 
 	if (s_active) {
@@ -202,6 +247,10 @@ void rdp_probe_start(const char *host, u16 port, u32 timeout_ms)
 	}
 	if (host == NULL || host[0] == '\0') {
 		diag_logf("set a host first (X)");
+		return;
+	}
+	if (!ask_credentials(&credentials)) {
+		diag_logf("rdp probe cancelled at credentials");
 		return;
 	}
 
@@ -220,7 +269,9 @@ void rdp_probe_start(const char *host, u16 port, u32 timeout_ms)
 	clear_rows(ROW_FIRST, ROW_LAST);
 	diag_logf("rdp probe %s:%u", s_target.host, s_target.port);
 
-	rdp_start(&s_target);
+	/* rdp_start() wipes the password; the user name is not secret. */
+	rdp_start(&s_target, &credentials);
+	rdp_wipe(&credentials, sizeof(credentials));
 	rdp_get_status(&st);
 	draw(&st);
 }
@@ -238,7 +289,7 @@ bool rdp_probe_update(u32 keys_down)
 
 	if (st.cert_pending) {
 		if (keys_down & KEY_A) {
-			rdp_decide_certificate(RDP_CERT_ACCEPT_ONCE);
+			rdp_decide_certificate(RDP_CERT_ACCEPT);
 		} else if (keys_down & KEY_B) {
 			rdp_decide_certificate(RDP_CERT_REJECT);
 		}
