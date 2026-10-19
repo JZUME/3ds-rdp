@@ -276,7 +276,7 @@ Done, including the hardware run; only the optional size work is open. See [free
 
 ### T06 onwards
 
-- [ ] Run the NLA, activation and classic-graphics experiments against a real NLA-required Windows host. The loopback test above does not count. NLA and activation now pass on a New 3DS against an unchanged NLA-required Windows host: three sessions in a row, HYBRID (CredSSP), about 20 MB peak heap ([T06](nla-3ds.md#hardware-results)). Classic graphics also pass on a New 3DS: Windows 11 accepted 400 × 240 at 16 bpp and sent bitmap updates the client decoded without buffer errors ([T07](graphics-3ds.md#hardware-results)). Repeated sessions are still to record.
+- [ ] Run the NLA, activation and classic-graphics experiments against a real NLA-required Windows host. The loopback test above does not count. NLA and activation now pass on a New 3DS against an unchanged NLA-required Windows host: three sessions in a row, HYBRID (CredSSP), about 20 MB peak heap ([T06](nla-3ds.md#hardware-results)). Classic graphics also pass on a New 3DS: Windows 11 accepted 400 × 240 at 16 bpp and sent bitmap updates the client decoded without buffer errors, in two separate runs ([T07](graphics-3ds.md#hardware-results)).
 - [x] Send no multitransport flags while multitransport is off (`FreeRDP_MultitransportFlags` = 0), or a server sends a multitransport request on a message channel the client never joined and the connection fails at capabilities exchange ([nla-3ds.md](nla-3ds.md#multitransport-flags)).
 - [ ] Re-check the OpenSSL algorithm trimming against the T14 host matrix before removing DH, 3DES or TLS 1.0/1.1.
 
