@@ -55,6 +55,7 @@ GFXBUILD	:=	$(BUILD)
 APP_TITLE		:=	3DS RDP
 APP_DESCRIPTION	:=	Native RDP client for Nintendo 3DS
 APP_AUTHOR		:=	soup-bowl
+ICON			:=	icon.png
 
 #---------------------------------------------------------------------------------
 # options for code generation
