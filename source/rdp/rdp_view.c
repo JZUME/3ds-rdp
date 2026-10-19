@@ -4,6 +4,10 @@
  * pointer and keyboard input, and shows the session panel on the bottom
  * screen. Main thread only.
  *
+ * The viewport holds the whole desktop, scaled down to fit if it is larger
+ * than the screen (rdp_graphics.c). The pointer moves in desktop pixels and
+ * is drawn at its place in the viewport; the cursor keeps its own size.
+ *
  * The top screen is the console's RGB565 framebuffer, single-buffered
  * (consoleInit() sets both), so the desktop is drawn straight into it and
  * the main loop's gfxFlushBuffers() makes it visible. The framebuffer is
@@ -56,9 +60,17 @@ static bool s_full;
 static bool s_cursor_dirty;
 static bool s_bad_screen_logged;
 
-/* Pointer position in desktop pixels, and its 1/256 pixel remainders. */
+/* Pointer position in desktop pixels (-1 until the desktop size is known), and its 1/256 pixel remainders. */
 static int s_px;
 static int s_py;
+
+/* The desktop's size, and where the viewport shows it (all of it, scaled down if larger). */
+static int s_desk_w;
+static int s_desk_h;
+static int s_view_x;
+static int s_view_y;
+static int s_view_w;
+static int s_view_h;
 static int s_fx;
 static int s_fy;
 static u32 s_position_generation;
@@ -210,6 +222,44 @@ static void prepare_cursor(void)
 	}
 }
 
+/* Follow the desktop's size and its place in the viewport; the first time, put the pointer in the middle. */
+static void update_layout(const rdp_graphics *gfx)
+{
+	int w = gfx->width > 0 ? gfx->width : SCREEN_W;
+	int h = gfx->height > 0 ? gfx->height : SCREEN_H;
+	int vw = gfx->view_width > 0 ? gfx->view_width : (w < SCREEN_W ? w : SCREEN_W);
+	int vh = gfx->view_height > 0 ? gfx->view_height : (h < SCREEN_H ? h : SCREEN_H);
+
+	if (w == s_desk_w && h == s_desk_h && vw == s_view_w && vh == s_view_h && gfx->view_x == s_view_x &&
+		gfx->view_y == s_view_y) {
+		return;
+	}
+	s_desk_w = w;
+	s_desk_h = h;
+	s_view_x = gfx->view_x;
+	s_view_y = gfx->view_y;
+	s_view_w = vw;
+	s_view_h = vh;
+	if (s_px < 0 || s_py < 0) {
+		s_px = w / 2;
+		s_py = h / 2;
+	}
+	s_px = s_px < w ? s_px : w - 1;
+	s_py = s_py < h ? s_py : h - 1;
+	s_cursor_dirty = true;
+}
+
+/* Where the pointer's hotspot is on the screen. */
+static int screen_x(void)
+{
+	return s_view_x + s_px * s_view_w / s_desk_w;
+}
+
+static int screen_y(void)
+{
+	return s_view_y + s_py * s_view_h / s_desk_h;
+}
+
 static rect cursor_rect(void)
 {
 	rect r = { 0, 0, 0, 0 };
@@ -217,8 +267,8 @@ static rect cursor_rect(void)
 	if (s_cursor.kind == RDP_CURSOR_HIDDEN || s_cursor.width == 0) {
 		return r;
 	}
-	r.x0 = s_px - s_cursor.hot_x;
-	r.y0 = s_py - s_cursor.hot_y;
+	r.x0 = screen_x() - s_cursor.hot_x;
+	r.y0 = screen_y() - s_cursor.hot_y;
 	r.x1 = r.x0 + s_cursor.width;
 	r.y1 = r.y0 + s_cursor.height;
 	rect_clip_screen(&r);
@@ -237,8 +287,8 @@ static u16 blend(u16 dst, u16 src, u32 alpha)
 
 static void draw_cursor(u16 *fb, const rect *on_screen)
 {
-	int ox = s_px - s_cursor.hot_x;
-	int oy = s_py - s_cursor.hot_y;
+	int ox = screen_x() - s_cursor.hot_x;
+	int oy = screen_y() - s_cursor.hot_y;
 
 	for (int y = on_screen->y0; y < on_screen->y1; y++) {
 		for (int x = on_screen->x0; x < on_screen->x1; x++) {
@@ -394,13 +444,6 @@ static void log_present(bool final)
 
 /* --- Input --------------------------------------------------------------- */
 
-static void visible_size(const rdp_status *st, int *w, int *h)
-{
-	*w = st->graphics.width < SCREEN_W ? st->graphics.width : SCREEN_W;
-	*h = st->graphics.height < SCREEN_H ? st->graphics.height : SCREEN_H;
-	*w = *w > 0 ? *w : SCREEN_W;
-	*h = *h > 0 ? *h : SCREEN_H;
-}
 
 static int pad_speed(int value)
 {
@@ -414,29 +457,30 @@ static int pad_speed(int value)
 	return value < 0 ? -magnitude : magnitude;
 }
 
-/* Circle Pad: relative motion with a squared response, so small tilts give single pixels. */
-static void move_pointer(const rdp_status *st)
+/*
+ * Circle Pad: relative motion with a squared response, so small tilts give
+ * single desktop pixels. The speed is scaled with the desktop, so the cursor
+ * crosses the screen in the same time whatever the desktop size.
+ */
+static void move_pointer(void)
 {
 	circlePosition pad;
-	int w;
-	int h;
 	int x;
 	int y;
 
 	hidCircleRead(&pad);
-	s_fx += pad_speed(pad.dx);
-	s_fy -= pad_speed(pad.dy);
+	s_fx += pad_speed(pad.dx) * s_desk_w / s_view_w;
+	s_fy -= pad_speed(pad.dy) * s_desk_h / s_view_h;
 	if (s_fx == 0 && s_fy == 0) {
 		return;
 	}
 
-	visible_size(st, &w, &h);
 	x = s_px + s_fx / 256;
 	y = s_py + s_fy / 256;
 	s_fx %= 256;
 	s_fy %= 256;
-	x = x < 0 ? 0 : (x >= w ? w - 1 : x);
-	y = y < 0 ? 0 : (y >= h ? h - 1 : y);
+	x = x < 0 ? 0 : (x >= s_desk_w ? s_desk_w - 1 : x);
+	y = y < 0 ? 0 : (y >= s_desk_h ? s_desk_h - 1 : y);
 	if (pad_speed(pad.dx) == 0) {
 		s_fx = 0;
 	}
@@ -554,8 +598,10 @@ static void type_text(void)
 void rdp_view_reset(void)
 {
 	s_shown = false;
-	s_px = SCREEN_W / 2;
-	s_py = SCREEN_H / 2;
+	s_px = -1;
+	s_py = -1;
+	s_desk_w = 0;
+	s_desk_h = 0;
 	s_fx = 0;
 	s_fy = 0;
 	s_position_generation = 0;
@@ -628,20 +674,17 @@ void rdp_view_frame(const rdp_status *st, u32 down, u32 held, u32 up)
 		prepare_cursor();
 		s_cursor_dirty = true;
 	}
+	update_layout(&st->graphics);
 	if (rdp_pointer_moved(&s_position_generation, &x, &y)) {
-		int w;
-		int h;
-
-		visible_size(st, &w, &h);
-		s_px = x < w ? x : w - 1;
-		s_py = y < h ? y : h - 1;
+		s_px = x < s_desk_w ? x : s_desk_w - 1;
+		s_py = y < s_desk_h ? y : s_desk_h - 1;
 		s_cursor_dirty = true;
 	}
 
 	if (down & KEY_X) {
 		type_text();
 	} else {
-		move_pointer(st);
+		move_pointer();
 		button(RDP_BUTTON_LEFT, &s_left, (held & KEY_A) != 0);
 		button(RDP_BUTTON_RIGHT, &s_right, (held & KEY_B) != 0);
 		wheel(down, held, now);
@@ -699,8 +742,9 @@ void rdp_view_panel(const rdp_status *st, bool force)
 	diag_mem_sample(&mem);
 
 	platform_select_panel();
-	panel_row(1, "%ux%u %ubpp %s  %s", gfx->width, gfx->height, gfx->color_depth,
-		gfx->classic ? "classic" : "NOT classic", s_shown ? "desktop" : "status");
+	panel_row(1, "%ux%u %ubpp %s %s%u%% %s", gfx->width, gfx->height, gfx->color_depth,
+		gfx->classic ? "classic" : "NOT classic", gfx->view_width < gfx->width ? "fit " : "",
+		gfx->width ? (unsigned)(gfx->view_width * 100u / gfx->width) : 100u, s_shown ? "desktop" : "status");
 	panel_row(2, "upd %lu  ptr %d,%d %s%s%s", (unsigned long)gfx->frames, s_px, s_py, s_left ? "L" : "-",
 		s_right ? "R" : "-", errors ? "  ERR" : "");
 	panel_row(3, "rx %lu.%lu%%  paint %lu cvt %lu copy %lu us", (unsigned long)(busy / 10),

@@ -38,7 +38,8 @@ static char s_last_user[RDP_USER_MAX];
 
 /*
  * Desktop sizes to ask the host for, smallest first: the top screen, then
- * the fallbacks to try if a host refuses it (T07). Not saved.
+ * larger ones with the same 5:3 shape, which the client scales down to fill
+ * it (T08): 1.5, 2, 2.5 and 3 desktop pixels to a screen pixel. Not saved.
  */
 static const struct {
 	u16 width;
@@ -46,10 +47,10 @@ static const struct {
 	const char *name;
 } s_sizes[] = {
 	{ 400, 240, "400x240" },
-	{ 640, 480, "640x480" },
+	{ 600, 360, "600x360" },
 	{ 800, 480, "800x480" },
-	{ 800, 600, "800x600" },
-	{ 1024, 768, "1024x768" },
+	{ 1000, 600, "1000x600" },
+	{ 1200, 720, "1200x720" },
 };
 static size_t s_size;
 
@@ -263,10 +264,10 @@ static void report(const rdp_status *st)
 			st->user_disconnect ? "by user (clean disconnect)" : "by server or error");
 	}
 	if (gfx->width != 0) {
-		diag_logf("rdp desktop asked %ux%u, negotiated %ux%u %u bpp, %s; viewport %ux%u at 0,0",
+		diag_logf("rdp desktop asked %ux%u, negotiated %ux%u %u bpp, %s; shown %ux%u at %u,%u",
 			s_target.width, s_target.height, gfx->width, gfx->height, gfx->color_depth,
-			gfx->classic ? "classic bitmap updates and orders" : "NOT classic", RDP_VIEWPORT_WIDTH,
-			RDP_VIEWPORT_HEIGHT);
+			gfx->classic ? "classic bitmap updates and orders" : "NOT classic", gfx->view_width,
+			gfx->view_height, gfx->view_x, gfx->view_y);
 		if (gfx->frames > 0) {
 			diag_logf("rdp first update %lu ms after activation, %lu ms from start without user waits; %lu updates",
 				(unsigned long)gfx->first_frame_ms, (unsigned long)(st->connect_ms + gfx->first_frame_ms),

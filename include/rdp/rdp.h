@@ -19,8 +19,9 @@
  *
  * Graphics (T07) are classic bitmap updates and drawing orders painted by
  * FreeRDP's software GDI into an RGB565 surface of the negotiated desktop
- * size, plus pointer shapes. The 400 x 240 top-left of that surface is
- * copied into a fixed viewport buffer as each update ends.
+ * size, plus pointer shapes. As each update ends, the surface is copied
+ * into a fixed 400 x 240 viewport buffer: one to one if it fits, otherwise
+ * scaled down to fit, keeping its shape (T08).
  *
  * T08 shows that viewport on the top screen and sends input. The main
  * thread queues pointer, wheel and keyboard events; the connection thread
@@ -148,6 +149,11 @@ typedef struct {
 	bool snapshot_pending;
 	char snapshot_note[48]; /* the last snapshot's result */
 	u32 viewport_seq;       /* updates that changed the viewport (T08) */
+	/* Where the desktop is in the viewport: all of it, scaled down to fit if it is larger (T08). */
+	u16 view_x;
+	u16 view_y;
+	u16 view_width;
+	u16 view_height;
 	rdp_marker marker;
 	rdp_perf perf;
 } rdp_graphics;

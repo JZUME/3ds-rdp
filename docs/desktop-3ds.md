@@ -1,6 +1,6 @@
 # Interactive desktop on 3DS (T08)
 
-**Status:** Once the session paints, the remote desktop replaces the status screen on the **400 × 240 top screen**, with the remote cursor drawn over it. The Circle Pad moves the pointer, **A**/**B** are the left and right buttons (held, so drag works), **L**/**R** turn the wheel, the D-pad sends arrow keys, and **X** opens the system keyboard and types the text on the host. Each stage of the graphics path is timed separately (protocol, decode, colour conversion, copy, presentation), and every click or key press measures how long until the next update is on screen. On Linux the unchanged backend and view code drove a FreeRDP NLA server on loopback, under ASan and UBSan: every input type reached the X server, and the presented framebuffer matched the decoded viewport pixel for pixel outside the cursor ([below](#desktop-loopback-check)). **The hardware run on Windows is still to do** ([procedure](#hardware-test-procedure)); the go/no-go decision waits on it ([decision record](decision-milestone-a.md)).
+**Status:** Once the session paints, the remote desktop replaces the status screen on the **400 × 240 top screen**, with the remote cursor drawn over it. The Circle Pad moves the pointer, **A**/**B** are the left and right buttons (held, so drag works), **L**/**R** turn the wheel, the D-pad sends arrow keys, and **X** opens the system keyboard and types the text on the host. Each stage of the graphics path is timed separately (protocol, decode, colour conversion, copy, presentation), and every click or key press measures how long until the next update is on screen. On Linux the unchanged backend and view code drove a FreeRDP NLA server on loopback, under ASan and UBSan: every input type reached the X server, and the presented framebuffer matched the decoded viewport pixel for pixel outside the cursor ([below](#desktop-loopback-check)). **On a New 3DS against the Windows 11 host, the project owner found the desktop rendered correctly and every button worked as expected of an RDP client** ([run 1](#hardware-results)); a desktop larger than 400 × 240 ran off the screen. That is now fixed: larger desktops, offered in the screen's 5:3 shape up to 1200 × 720, are **scaled down to fit** ([below](#larger-desktops-fit-to-the-screen)), and a FreeRDP patch stops it allocating decoders this client never uses, which cut the loopback heap peak at 1200 × 720 from 30.7 MB to 9.9 MB. Logs from a hardware run are still needed for the timing and memory figures and the [go/no-go decision](decision-milestone-a.md).
 **Date:** 19 October 2026
 **Issue:** [T08](https://github.com/soup-bowl/3ds-rdp/issues/8)
 **Scope:** The session surface on the full top screen, the smallest working pointer, left/right click and one keyboard path, timings for each stage, and the evidence for the milestone A decision. Dirty-region presentation and caches are T09; pan, zoom and a larger workspace are T10; the lower-screen keyboard and touch pointer are T10–T12.
@@ -10,6 +10,8 @@
 | Area | T07 | T08 |
 | --- | --- | --- |
 | Top screen during a session | Status text only | **The remote desktop**, from the first update on; **SELECT** switches between it and the status screen |
+| Desktop sizes offered | 400 × 240, 640 × 480, 800 × 480, 800 × 600, 1024 × 768 | **5:3 only**: 400 × 240, 600 × 360, 800 × 480, 1000 × 600, 1200 × 720. Anything larger than the screen is **scaled down to fit** |
+| FreeRDP decoders | All, sized for the desktop (12.5 MB at 800 × 480 in T05) | Interleaved only, unless the host chooses 32 bpp ([patch 0003](#decoders-and-memory)) |
 | Bottom screen | Diagnostics log | A 9-row **session panel** (size, updates, pointer, timings, latency, heap, CPU, controls) above the log |
 | Cursor | Decoded into a buffer, not drawn | Drawn over the desktop with its hotspot and alpha; the system arrow is drawn for the host's default pointer; hidden when the host hides it; follows the host's pointer moves |
 | Input | None | Pointer, left/right button, wheel, arrow keys, Enter and Unicode text, queued to the connection thread |
@@ -33,7 +35,32 @@ Each frame `rdp_view.c` on the main thread:
 
 Only the box that changed is copied. One bounding box is crude (two small changes in opposite corners copy the whole screen); T09 replaces it with real dirty regions. Switching to the status screen and back, and closing the system keyboard, redraw the whole screen.
 
-The viewport is still the top-left 400 × 240 of the remote desktop. If the host chooses a larger desktop, the pointer stops at the edge of what is visible; panning is T10.
+If the desktop is larger than the screen, the viewport holds all of it, scaled down ([below](#larger-desktops-fit-to-the-screen)).
+
+## Larger desktops: fit to the screen
+
+The first hardware run showed a desktop larger than 400 × 240 running off the screen: only its top-left corner was shown. Now the connection thread scales the whole desktop into the viewport as it copies each update:
+
+- **Sizes:** **←**/**→** on the harness offer 400 × 240, 600 × 360, 800 × 480, 1000 × 600 and 1200 × 720: the screen's 5:3 shape at 1, 1.5, 2, 2.5 and 3 desktop pixels to a screen pixel, so a 5:3 desktop fills the screen exactly. A host can still answer with another size (FreeRDP's shadow server always uses its own screen's); the desktop is then scaled by the same factor both ways until it fits, and centred with black bars.
+- **Filter:** each screen pixel is the average of the block of desktop pixels it covers, per RGB565 channel (a box filter over whole pixels: at 1.5× the blocks alternate one and two pixels wide). At 2× and 3× every block is the same size. Thin lines and text stay visible as grey rather than dropping out, as they would with nearest-neighbour sampling, but small text becomes hard to read at 2.5× and 3×. Reading it needs zoom, which is T10. No floating point and no division per pixel: the block edges come from two tables made once per size, and the average uses a table of reciprocals.
+- **Only what changed:** each painted rectangle maps to the screen pixels whose blocks it touches, and only those are recomputed.
+- **Pointer:** the pointer moves in desktop pixels, so a small Circle Pad tilt still moves one desktop pixel even at 3×; the speed is scaled with the desktop, so the cursor crosses the screen in the same time at every size. The cursor is drawn at its own size at the scaled position, not shrunk. Clicks go to the exact desktop pixel.
+- **Cost:** `copy` now includes the scaling. A full 1200 × 720 update reads 864,000 pixels to make 96,000; the [profile](#profile) shows what it costs on the ARM11.
+
+The panel's first row shows the scale (`1200x720 16bpp classic fit 33%`), and the log records the layout (`rdp gfx: desktop scaled to 400x240 at 0,0 to fit in the 400x240 viewport`).
+
+### Decoders and memory
+
+FreeRDP sets up its bitmap decoders before connecting, sized for the desktop asked for, and by default sets up all of them. At 800 × 480 they took 12.5 MB in [T05](freerdp-3ds.md#hardware-results): progressive 3.6 MB and ClearCodec 1.9 MB, which only the graphics pipeline uses, and planar 6.75 MB, which decodes only 32 bpp bitmaps. They grow with the desktop, so 1200 × 720 would not have fitted. [`ports/freerdp/patches/0003-codecs-without-graphics-pipeline.patch`](../ports/freerdp/patches/0003-codecs-without-graphics-pipeline.patch) changes `freerdp_settings_get_codecs_flags()`: without the graphics pipeline it leaves out the pipeline codecs, and planar too while the colour depth is below 32 bpp. Interleaved, which decodes the 16 bpp bitmaps Windows sends, stays. If a host answers with 32 bpp, the client adds planar after activation, sized for the desktop, before any bitmap arrives (`rdp gfx: host chose 32 bpp, planar decoder added`).
+
+Peak heap in the [loopback check](#desktop-loopback-check), Linux, the same session with and without the patch:
+
+| Desktop | FreeRDP as pinned | With patch 0003 |
+| --- | --- | --- |
+| 400 × 240 | 15.6 MB | **8.4 MB** |
+| 1200 × 720 | 30.7 MB | **9.9 MB** |
+
+About 7 MB of that is the context itself (mostly the bulk compression contexts) before anything connects. On the 3DS, T07 peaked at 14.6 MB at 400 × 240.
 
 ## Input
 
@@ -133,7 +160,7 @@ X type Y snap SELECT status START end
 
 As in [T07](graphics-3ds.md#desktop-loopback-check), the client was compiled **unchanged** for Linux against the T03 desktop reference libraries (FreeRDP 3.32.2, OpenSSL 3.5.9, the minimal profile) with `-Wall -Wextra`, ASan and UBSan, and the same `-Wl,--wrap` flags. This time that includes the main-thread code: `rdp_probe.c` and `rdp_view.c` ran as on the 3DS, behind host stand-ins for `<3ds.h>` (scripted buttons and Circle Pad, a 240 × 400 RGB565 framebuffer in memory, a scripted system keyboard), `diag`, `platform` and `net_tcp_connect()`. A driver played `main.c`'s part at 60 frames a second: it typed the user name and password, accepted the certificate, then pressed buttons in sequence. The server was Ubuntu's `freerdp-shadow-cli3` 3.32.1 with NLA through a WinPR SAM file, sharing an Xvfb display with a full-screen `xev` (which logs every input event it receives) and an `xclock`. The stand-ins and driver are not committed.
 
-The 3DS cross-build (`scripts/freerdp-3ds-build.sh` in `devkitpro/devkitarm`) builds `3ds-rdp.3dsx` at **3,413,488 bytes** (T07: 3,394,556); `.bss` grows by 79 KB (the cursor copy and its RGB565 and alpha planes, the input queue). Its only warnings are the upstream deprecation notices. The wrap is in effect: ten call sites in the FreeRDP libraries call `__wrap_freerdp_image_copy*`. A plain `make` still builds without FreeRDP (219,960 bytes).
+The 3DS cross-build (`scripts/freerdp-3ds-build.sh` in `devkitpro/devkitarm`) builds `3ds-rdp.3dsx` at **3,416,096 bytes** with patch 0003 (T07: 3,394,556); `.bss` grows by 82 KB (the cursor copy and its RGB565 and alpha planes, the input queue, the scaling tables). Its only warnings are the upstream deprecation notices. The wrap is in effect: ten call sites in the FreeRDP libraries call `__wrap_freerdp_image_copy*`. A plain `make` still builds without FreeRDP (219,960 bytes).
 
 | Case | Result |
 | --- | --- |
@@ -144,10 +171,14 @@ The 3DS cross-build (`scripts/freerdp-3ds-build.sh` in `devkitpro/devkitarm`) bu
 | Keys | Up with repeats, Right, and Return from the typed text's new line, each with its release |
 | Unicode text | "hi" arrived as Unicode key events; the shadow server logged `x11_shadow_input_unicode_keyboard_event: not implemented` for each, as expected from its source. Not verifiable further without a Windows host |
 | Latency probes | 11 probes per session answered, 17–68 ms to screen on loopback |
-| Larger desktop | Xvfb at 1024 × 768: the server reactivated at 1024 × 768 straight after activation; the client followed, presented the top-left 400 × 240 with 0 pixels wrong, and the pointer stopped at 399,239 |
+| Larger desktop (first version, top-left crop) | Xvfb at 1024 × 768: the server reactivated at 1024 × 768 straight after activation; the client followed, presented the top-left 400 × 240 with 0 pixels wrong, and the pointer stopped at 399,239 |
+| Fit to the screen | Xvfb at 1200 × 720, each of the five sizes asked for in turn; the server reactivated at 1200 × 720 every time and the client scaled it to 400 × 240. **Every pixel of `viewport.bmp` was within one RGB565 step of an independent box filter (Python) of `desktop.bmp`**, and the framebuffer matched the viewport outside the cursor. The 3DS pointer and the X pointer matched in desktop pixels (1018,566 after the moves, drawn at 339,188 on the screen), and pushed into the corner the pointer reached 1199,719 |
+| Letterbox | Xvfb at 1024 × 768 (4:3): scaled to 320 × 240 at 40,0 with black bars; the box-filter check passed and all 19,200 border pixels were black; the pointer reached 1023,767 |
+| Text when scaled | An `xterm` of 9-point text filling the desktop: at 800 × 480 (2×) the scaled viewport is readable line by line; at 1200 × 720 (3×) the layout and line lengths show but most characters do not |
+| Codec patch | Patched and pinned FreeRDP built the same way and run in the same session: heap peak [above](#decoders-and-memory). The connection, decoding and every check above behaved the same |
 | Cursor colours | FreeRDP's pointer decoder writes BGRA32 as bytes B, G, R, A; a red 32 bpp pointer pixel became RGB565 0xF800 in the view |
 | Disconnect | **START**: `disconnected by user`, `ERRCONNECT_CONNECT_CANCELLED`; the server logged `ERRINFO_LOGOFF_BY_USER`. **A** closed the probe |
-| 5 sessions in one process, ASan, UBSan, LeakSanitizer | All 5 passed every check above; no errors, no leaks |
+| 5 sessions in one process, ASan, UBSan, LeakSanitizer | All 5 passed every check above, at 400 × 240 and again scaled from 1200 × 720 with the patched FreeRDP; no errors, no leaks |
 | Secrets in the logs | The password is in neither `diag.log` nor `rdp-wlog.log`; the typed text is in neither |
 
 **This is not evidence for the hardware result.** FreeRDP's shadow server is not Windows: it sends only bitmap updates and no pointer shapes, ignores Unicode input, and the timings are a PC's. It shows that the presentation, the cursor, the input mapping, the queue and FreeRDP's input calls work together without memory errors.
@@ -167,12 +198,18 @@ The issue asks for text, scrolling and a moving window on an NLA-required host, 
 9. Press **Y** once with Notepad open. Press **SELECT** to look at the status screen, **SELECT** again to go back.
 10. Press **START** to disconnect (`disconnected by user`), then **A** to close.
 11. **Old-class approximation:** press **↑** (the header shows `cpu 268 MHz, no L2`) and repeat steps 3, 5 and 8 briefly. Press **↑** again to go back.
-12. Optional: once at 800 × 480 (**→** twice) for the memory and decode figures at a larger desktop; once from further away from the access point (degraded Wi-Fi).
+12. **Larger desktops:** connect at 800 × 480 (**→** twice) and at 1200 × 720 (**→** four times). Check the whole desktop fits the screen, note how readable text is, and repeat a click, some typing and a window drag at each. Optional: once from further away from the access point (degraded Wi-Fi).
 13. Exit with **START** and copy `diag.log`, `rdp-wlog.log`, `desktop.bmp`, `viewport.bmp` and `pointer.bmp` from `sdmc:/3ds/3ds-rdp/`. Check that neither log has the password or the typed text. Record the results below, and a photo of the top screen if you can: the snapshots are the client's decoded output, not what the LCD shows.
 
 ## Hardware results
 
-Not yet run.
+**Run 1** (New 3DS, 19 October 2026, the PR's first build; reported by the project owner, no logs posted). Host: the Windows 11 machine from T05–T07, NLA required.
+
+- The desktop rendered correctly on the top screen and the client "operates as I would expect from an RDP client".
+- All the button functions worked: pointer, left and right click, wheel, arrow keys and typed text.
+- A desktop larger than 400 × 240 loaded off the screen: only its top-left corner was visible. Fixed by [fit to the screen](#larger-desktops-fit-to-the-screen).
+
+The table below is for the logged run that is still needed.
 
 | Item | Result |
 | --- | --- |
@@ -197,7 +234,7 @@ Not yet run.
 
 - **The hardware run** above, and with it the [milestone A decision](decision-milestone-a.md).
 - **Dirty regions:** one bounding box per frame (T09).
-- **Pan and zoom:** the pointer and the screen cover only the top-left 400 × 240 (T10).
+- **Zoom and pan:** larger desktops are only shown scaled to fit; reading small text at 2.5× and 3× needs a 1:1 zoom that pans with the pointer (T10).
 - **Keyboard:** the arrows, Enter and Unicode text are the only keys; no modifiers, shortcuts, function keys or Backspace on the host yet (T10–T12). Typing mistakes can only be fixed in the system keyboard before confirming.
 - **Second core:** decoding and presentation share core 0. Moving the connection thread to core 2 on a New 3DS is the first experiment if `rx` busy is high.
 - **Poll slice:** a queued event waits up to 10 ms for the connection thread's socket poll to end. Smaller slices cost more SOC calls; tune from the `queue->sent` figures.

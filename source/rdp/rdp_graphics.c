@@ -1,7 +1,8 @@
 /*
  * Classic graphics for the FreeRDP backend (T07, T08): the capabilities the
- * client advertises, the GDI surface, the 400 x 240 viewport, pointer
- * shapes, update counts, BMP snapshots, and the timings of each step.
+ * client advertises, the GDI surface, the 400 x 240 viewport (the surface
+ * scaled down to fit if it is larger), pointer shapes, update counts, BMP
+ * snapshots, and the timings of each step.
  *
  * Threads: rdp_graphics_reset() runs on the main thread before a connection
  * starts. rdp_graphics_get(), rdp_request_snapshot(), the viewport, cursor
@@ -20,6 +21,7 @@
 
 #include <winpr/synch.h>
 #include <freerdp/codec/color.h>
+#include <freerdp/codecs.h>
 #include <freerdp/gdi/gdi.h>
 #include <freerdp/graphics.h>
 #include <freerdp/settings.h>
@@ -57,8 +59,30 @@ static stats_set s_secondary;
 static stats_set s_surface;
 static stats_set s_bitmap;
 
-/* The top-left 400 x 240 of the surface, RGB565 like the 3DS framebuffer. */
+/*
+ * The surface as the top screen shows it, RGB565 like the 3DS framebuffer:
+ * one to one if it fits, otherwise scaled down to fit and centred.
+ */
 static u16 s_viewport[RDP_VIEWPORT_WIDTH * RDP_VIEWPORT_HEIGHT];
+
+/*
+ * Fit (T08): output column x of the scaled desktop averages surface columns
+ * s_cols[x] to s_cols[x + 1] - 1, rows likewise; a box filter over whole
+ * pixels, so a 1.5x scale alternates 1 and 2 pixel spans. s_recip[n] is
+ * 65536 / n for averaging n pixels without a division (the ARM11 has no
+ * divide instruction).
+ */
+#define RECIP_MAX 256
+static bool s_scaled;
+static u16 s_scale_w;   /* surface size the tables are for */
+static u16 s_scale_h;
+static u16 s_out_x;     /* the scaled desktop in the viewport */
+static u16 s_out_y;
+static u16 s_out_w;
+static u16 s_out_h;
+static u16 s_cols[RDP_VIEWPORT_WIDTH + 1];
+static u16 s_rows[RDP_VIEWPORT_HEIGHT + 1];
+static u32 s_recip[RECIP_MAX];
 /* Bounding box of what changed since the main thread last took the viewport. */
 static rdp_rect s_changed;
 
@@ -387,12 +411,114 @@ static void add_changed(INT32 x0, INT32 y0, INT32 x1, INT32 y1)
 	s_changed.y1 = y1 > s_changed.y1 ? (u16)y1 : s_changed.y1;
 }
 
+/*
+ * Lay the surface out in the viewport: one to one at the top left if it
+ * fits, otherwise scaled down by the same factor both ways until it fits,
+ * and centred. Caller holds s_lock; the viewport is cleared, and the caller
+ * repaints it whole.
+ */
+static void setup_view(const rdpGdi *gdi)
+{
+	u32 w = (u32)gdi->width;
+	u32 h = (u32)gdi->height;
+
+	s_scale_w = (u16)w;
+	s_scale_h = (u16)h;
+	s_scaled = w > RDP_VIEWPORT_WIDTH || h > RDP_VIEWPORT_HEIGHT;
+	if (!s_scaled) {
+		s_out_w = (u16)w;
+		s_out_h = (u16)h;
+	} else if (w * RDP_VIEWPORT_HEIGHT >= h * RDP_VIEWPORT_WIDTH) {
+		s_out_w = RDP_VIEWPORT_WIDTH;
+		s_out_h = (u16)((h * RDP_VIEWPORT_WIDTH + w / 2) / w);
+	} else {
+		s_out_h = RDP_VIEWPORT_HEIGHT;
+		s_out_w = (u16)((w * RDP_VIEWPORT_HEIGHT + h / 2) / h);
+	}
+	s_out_w = s_out_w ? s_out_w : 1;
+	s_out_h = s_out_h ? s_out_h : 1;
+	s_out_x = s_scaled ? (u16)((RDP_VIEWPORT_WIDTH - s_out_w) / 2) : 0;
+	s_out_y = s_scaled ? (u16)((RDP_VIEWPORT_HEIGHT - s_out_h) / 2) : 0;
+
+	for (u32 x = 0; x <= s_out_w; x++) {
+		s_cols[x] = (u16)(x * w / s_out_w);
+	}
+	for (u32 y = 0; y <= s_out_h; y++) {
+		s_rows[y] = (u16)(y * h / s_out_h);
+	}
+	for (u32 n = 1; n < RECIP_MAX; n++) {
+		s_recip[n] = 65536 / n;
+	}
+
+	memset(s_viewport, 0, sizeof(s_viewport));
+	s_status.view_x = s_out_x;
+	s_status.view_y = s_out_y;
+	s_status.view_width = s_out_w;
+	s_status.view_height = s_out_h;
+}
+
+/* Average each output pixel's block of surface pixels, per RGB565 channel. Caller holds s_lock. */
+static void scale_block(const rdpGdi *gdi, u32 x0, u32 y0, u32 x1, u32 y1)
+{
+	for (u32 y = y0; y < y1; y++) {
+		u32 top = s_rows[y];
+		u32 bottom = s_rows[y + 1];
+		u16 *dst = &s_viewport[(size_t)(s_out_y + y) * RDP_VIEWPORT_WIDTH + s_out_x + x0];
+
+		for (u32 x = x0; x < x1; x++) {
+			u32 left = s_cols[x];
+			u32 right = s_cols[x + 1];
+			u32 n = (right - left) * (bottom - top);
+			u32 r = 0;
+			u32 g = 0;
+			u32 b = 0;
+			u32 m;
+
+			for (u32 sy = top; sy < bottom; sy++) {
+				const u16 *src = (const u16 *)(gdi->primary_buffer + (size_t)sy * gdi->stride) + left;
+
+				for (u32 sx = left; sx < right; sx++) {
+					u32 p = *src++;
+
+					r += p >> 11;
+					g += (p >> 5) & 0x3F;
+					b += p & 0x1F;
+				}
+			}
+			m = s_recip[n < RECIP_MAX ? n : RECIP_MAX - 1];
+			*dst++ = (u16)((((r * m + 0x8000) >> 16) << 11) | (((g * m + 0x8000) >> 16) << 5) |
+				((b * m + 0x8000) >> 16));
+		}
+	}
+}
+
+/* A painted rectangle of a larger surface: the output pixels whose blocks it touches. Caller holds s_lock. */
+static bool scale_to_viewport(const rdpGdi *gdi, INT32 x, INT32 y, INT32 w, INT32 h)
+{
+	u32 x0 = (u32)x * s_out_w / s_scale_w;
+	u32 y0 = (u32)y * s_out_h / s_scale_h;
+	u32 x1 = ((u32)(x + w) * s_out_w + s_scale_w - 1) / s_scale_w;
+	u32 y1 = ((u32)(y + h) * s_out_h + s_scale_h - 1) / s_scale_h;
+
+	x1 = x1 > s_out_w ? s_out_w : x1;
+	y1 = y1 > s_out_h ? s_out_h : y1;
+	if (x0 >= x1 || y0 >= y1) {
+		return false;
+	}
+	scale_block(gdi, x0, y0, x1, y1);
+	add_changed((INT32)(s_out_x + x0), (INT32)(s_out_y + y0), (INT32)(s_out_x + x1), (INT32)(s_out_y + y1));
+	return true;
+}
+
 /* Copy one painted rectangle, already clipped to the surface, into the viewport. Caller holds s_lock. */
 static bool copy_to_viewport(const rdpGdi *gdi, INT32 x, INT32 y, INT32 w, INT32 h)
 {
 	INT32 right = x + w;
 	INT32 bottom = y + h;
 
+	if (s_scaled) {
+		return scale_to_viewport(gdi, x, y, w, h);
+	}
 	if (right > RDP_VIEWPORT_WIDTH) {
 		right = RDP_VIEWPORT_WIDTH;
 	}
@@ -521,6 +647,43 @@ static BOOL rdp_end_paint(rdpContext *context)
 	return TRUE;
 }
 
+/* How the desktop is laid out in the viewport, for the log. */
+static const char *view_text(void)
+{
+	static char text[64];
+
+	if (s_scaled) {
+		snprintf(text, sizeof(text), "scaled to %ux%u at %u,%u to fit", s_out_w, s_out_h, s_out_x, s_out_y);
+	} else {
+		snprintf(text, sizeof(text), "shown 1:1 at 0,0");
+	}
+	return text;
+}
+
+/*
+ * Planar decodes only 32 bpp bitmaps, and costs about 17 bytes a desktop
+ * pixel. FreeRDP's codecs are set up before connecting, while the client
+ * still asks for 16 bpp, so ports/freerdp/patches/0003 leaves planar out.
+ * A host that answers with 32 bpp gets it here, before any bitmap arrives.
+ */
+static bool ensure_planar(rdpContext *context)
+{
+	UINT32 depth = freerdp_settings_get_uint32(context->settings, FreeRDP_ColorDepth);
+	UINT32 width = freerdp_settings_get_uint32(context->settings, FreeRDP_DesktopWidth);
+	UINT32 height = freerdp_settings_get_uint32(context->settings, FreeRDP_DesktopHeight);
+
+	if (depth < 32 || context->codecs == NULL || context->codecs->planar != NULL) {
+		return true;
+	}
+	if (!freerdp_client_codecs_prepare(context->codecs, FREERDP_CODEC_PLANAR, width, height)) {
+		diag_logf("rdp gfx: host chose %lu bpp, planar decoder not set up", (unsigned long)depth);
+		return false;
+	}
+	diag_logf("rdp gfx: host chose %lu bpp, planar decoder added for %lux%lu", (unsigned long)depth,
+		(unsigned long)width, (unsigned long)height);
+	return true;
+}
+
 static void record_size(rdpContext *context)
 {
 	const rdpSettings *settings = context->settings;
@@ -543,15 +706,15 @@ static BOOL rdp_desktop_resize(rdpContext *context)
 		return FALSE;
 	}
 	lock();
-	memset(s_viewport, 0, sizeof(s_viewport));
+	setup_view(context->gdi);
 	add_changed(0, 0, RDP_VIEWPORT_WIDTH, RDP_VIEWPORT_HEIGHT);
 	s_status.viewport_seq++;
 	s_status.resizes++;
 	unlock();
 	record_size(context);
-	diag_logf("rdp gfx: desktop resized to %lux%lu, %lu bpp", (unsigned long)width, (unsigned long)height,
-		(unsigned long)freerdp_settings_get_uint32(context->settings, FreeRDP_ColorDepth));
-	return TRUE;
+	diag_logf("rdp gfx: desktop resized to %lux%lu, %lu bpp; %s", (unsigned long)width, (unsigned long)height,
+		(unsigned long)freerdp_settings_get_uint32(context->settings, FreeRDP_ColorDepth), view_text());
+	return ensure_planar(context) ? TRUE : FALSE;
 }
 
 /* --- Pointer shapes ------------------------------------------------------ */
@@ -913,6 +1076,9 @@ bool rdp_graphics_start(freerdp *instance)
 
 	stats_resolve();
 	record_size(context);
+	if (!ensure_planar(context)) {
+		return false;
+	}
 
 	/* A surface frame marker may still be agreed: it carries no pixels. */
 	surface_commands = freerdp_settings_get_uint32(settings, FreeRDP_SurfaceCommandsSupported);
@@ -925,6 +1091,8 @@ bool rdp_graphics_start(freerdp *instance)
 	s_status.active = true;
 	s_status.classic = classic;
 	memset(&s_status.perf, 0, sizeof(s_status.perf));
+	setup_view(context->gdi);
+	add_changed(0, 0, RDP_VIEWPORT_WIDTH, RDP_VIEWPORT_HEIGHT);
 	unlock();
 
 	diag_logf("rdp gfx: negotiated %lux%lu %lu bpp, GDI RGB565 %lu KiB, %s",
@@ -932,6 +1100,7 @@ bool rdp_graphics_start(freerdp *instance)
 		(unsigned long)freerdp_settings_get_uint32(settings, FreeRDP_ColorDepth),
 		(unsigned long)((u32)context->gdi->height * context->gdi->stride / 1024),
 		classic ? "classic updates" : "SURFACE COMMANDS OR GFX NEGOTIATED");
+	diag_logf("rdp gfx: desktop %s in the 400x240 viewport", view_text());
 	diag_logf("rdp gfx: surface cmds 0x%lX, pointer cache %lu/%lu, large pointers 0x%lX, fast-path %s",
 		(unsigned long)surface_commands,
 		(unsigned long)freerdp_settings_get_uint32(settings, FreeRDP_PointerCacheSize),

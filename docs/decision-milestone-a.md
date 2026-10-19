@@ -1,6 +1,6 @@
 # Milestone A decision record: direct RDP on 3DS
 
-**Status:** **Draft: decision pending the T08 hardware run.** Everything up to a decoded desktop is proven on a New 3DS against an unchanged NLA-required Windows 11 host (T05–T07). Showing that desktop on the screen and driving it with 3DS input is built and verified on Linux (T08), not yet on hardware. The project owner makes the decision; this record states the criteria, the evidence and the risks, and proposes how to read the hardware run.
+**Status:** **Draft: decision pending the project owner.** Everything up to a decoded desktop is proven on a New 3DS against an unchanged NLA-required Windows 11 host (T05–T07). In the first T08 hardware run the owner found the desktop rendered on the 3DS screen and every 3DS control worked as an RDP client should; logs with the timing and memory figures are still to come. The project owner makes the decision; this record states the criteria, the evidence and the risks, and proposes how to read the hardware run.
 **Date:** 19 October 2026
 **Issue:** [T08](https://github.com/soup-bowl/3ds-rdp/issues/8)
 **Basis:** [technical-basis.md](technical-basis.md), "Go/no-go experiment" and R1–R5
@@ -11,7 +11,7 @@
 | --- | --- |
 | Outcome | **Pending** (pass, hold or stop) |
 | Decided by | Project owner |
-| Evidence | T05–T07 hardware runs; T08 loopback; T08 hardware run (to do) |
+| Evidence | T05–T07 hardware runs; T08 loopback; T08 hardware run 1 (owner's report, no logs); a logged run (to do) |
 
 The technical basis defines the three outcomes:
 
@@ -30,10 +30,11 @@ The technical basis defines the three outcomes:
 | Repeatable | Three NLA sessions in one app run (T06); two runs with graphics (T07). A fourth T06 connect timed out in TCP, unexplained | T06, T07 | **Met on New 3DS**, one open anomaly |
 | Clean disconnect | `disconnected by user` every time; heap back to the same 1,290K after each context is freed | T06, T07 | **Met** |
 | First desktop update | 400 × 240 at 16 bpp accepted by Windows 11; classic bitmap updates decoded with no buffer errors; `desktop.bmp` shows the desktop | [T07](graphics-3ds.md#hardware-results) | **Met** |
-| Visible desktop on the device | Presentation into the top-screen framebuffer; loopback: framebuffer equals the decoded viewport outside the cursor | [T08](desktop-3ds.md#desktop-loopback-check) | **Loopback only** |
-| Functioning input | Pointer, left/right click, drag, wheel, arrow keys, Enter and Unicode text; loopback: all reach the X server except Unicode, which the test server does not implement | T08 | **Loopback only** |
-| Text, scrolling, moving window | Needs Windows and hardware | T08 procedure | **To do** |
-| Memory headroom | Peak heap 14.6 MB at 400 × 240 (T07), 20.3 MB at 800 × 480 (T06). The heap limit is now logged; not yet known | T06, T07 | **Partly known** |
+| Visible desktop on the device | Presentation into the top-screen framebuffer; loopback: framebuffer equals the decoded viewport outside the cursor. Hardware: "the desktop renders fine" | [T08](desktop-3ds.md#hardware-results) | **Met on hardware** (owner's report) |
+| Functioning input | Pointer, left/right click, drag, wheel, arrow keys, Enter and Unicode text. Hardware: "all button options work perfectly" and it "operates as I would expect from an RDP client" | T08 | **Met on hardware** (owner's report) |
+| Text, scrolling, moving window | Typed text and the wheel worked on hardware; the logged procedure covers the rest | T08 procedure | **Partly shown**, logs to come |
+| Larger workspace (R1) | Desktops up to 1200 × 720 are scaled to fit the screen; loopback verified against an independent filter. Readable at 2×, not at 3× without zoom (T10) | [T08](desktop-3ds.md#larger-desktops-fit-to-the-screen) | **Loopback only** |
+| Memory headroom | Peak heap 14.6 MB at 400 × 240 (T07), 20.3 MB at 800 × 480 (T06), before the codec patch. With it, the loopback peak fell from 15.6 to 8.4 MB at 400 × 240 and from 30.7 to 9.9 MB at 1200 × 720. The heap limit is now logged; not yet known | T06, T07, [T08](desktop-3ds.md#decoders-and-memory) | **Partly known** |
 | CPU headroom | Connection time 1.4–2.2 s; first update 2.2–2.7 s after activation (Windows logging on). Decode, conversion, copy and presentation are now timed separately | T06, T07, T08 | **To measure** |
 | Latency | Input-to-screen probes per click and key | T08 | **To measure** |
 | Old-class hardware | No Old 3DS run. The New 3DS can now run at 268 MHz without L2 for an estimate | T08 | **Open** |
@@ -58,11 +59,11 @@ A **pass** at 804 MHz with a **hold** at 268 MHz would mean New-first developmen
 These stay open whatever the outcome; none of them is covered by milestone A.
 
 1. **Old 3DS.** No run on Old hardware. 268 MHz on a New 3DS is only an approximation; the Old 3DS also has less memory for applications and slower Wi-Fi.
-2. **Heap at larger workspaces.** 20.3 MB at 800 × 480 (T06). FreeRDP sizes codec and bulk compression contexts for the desktop; R1's larger workspace may need the deferred memory pass.
+2. **Heap at larger workspaces.** 20.3 MB at 800 × 480 before T08's codec patch (T06); the patch removes the decoders that grew with the desktop, but the 3DS figure at 1200 × 720 is still to measure. The bulk compression contexts (about 7 MB) are the next large consumer.
 3. **Bitmap-only graphics.** With no bitmap or glyph cache, Windows sends text and images as bitmaps. Scrolling and window moves may cost much more bandwidth and decode time than an idle desktop; T09 adds caches where traces justify them.
 4. **One core.** The connection thread and presentation share the application core; the New 3DS's second application core is unused.
 5. **Keyboard.** Text goes as Unicode key events. Windows accepts them in ordinary applications, but some programs read scancodes only; modifiers and shortcuts need the T10–T12 keyboard.
-6. **Small desktop.** At 400 × 240 Windows lays out a cramped desktop; R1 needs a larger workspace with fit, pan and zoom (T10).
+6. **Small desktop.** At 400 × 240 Windows lays out a cramped desktop. Larger desktops now fit the screen, but small text needs a 1:1 zoom with panning to read at 2.5× and 3× (T10).
 7. **Certificates.** No CA bundle and no durable decisions on the SD card yet (T13).
 8. **Password residue.** The system keyboard's shared memory is freed without being cleared (T06).
 9. **FreeRDP large-pointer bug.** Worked around in the client; to be reported upstream (T07).

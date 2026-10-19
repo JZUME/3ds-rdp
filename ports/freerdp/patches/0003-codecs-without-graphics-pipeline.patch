@@ -1,0 +1,21 @@
+diff --git a/libfreerdp/common/settings.c b/libfreerdp/common/settings.c
+index 46db56f..2a4f538 100644
+--- a/libfreerdp/common/settings.c
++++ b/libfreerdp/common/settings.c
+@@ -2022,6 +2022,16 @@ UINT32 freerdp_settings_get_codecs_flags(const rdpSettings* settings)
+ 	{
+ 		flags &= (uint32_t)~FREERDP_CODEC_NSCODEC;
+ 	}
++	/* 3ds-rdp: without the graphics pipeline only bitmap update codecs can be used. */
++	if (settings->SupportGraphicsPipeline == FALSE)
++	{
++		flags &= (uint32_t)~(FREERDP_CODEC_CLEARCODEC | FREERDP_CODEC_ALPHACODEC |
++		                     FREERDP_CODEC_PROGRESSIVE | FREERDP_CODEC_AVC420 |
++		                     FREERDP_CODEC_AVC444);
++		/* Planar only decodes 32 bpp bitmaps; the client adds it if a host chooses 32 bpp. */
++		if (settings->ColorDepth < 32)
++			flags &= (uint32_t)~FREERDP_CODEC_PLANAR;
++	}
+ 	/*TODO: check other codecs flags */
+ 	return flags;
+ }

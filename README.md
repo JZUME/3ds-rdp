@@ -76,7 +76,7 @@ Copy `3ds-rdp.3dsx` to `sdmc:/3ds/` and launch it from the Homebrew Launcher. Pr
 
 Press **X** to set a host, then **A** to probe it once or **R** to probe repeatedly. The log is written to `sdmc:/3ds/3ds-rdp/diag.log`. See [docs/network-harness.md](docs/network-harness.md) for controls, configuration, stages and the test procedure, and `scripts/tcp-endpoint.py` for a controlled endpoint to probe.
 
-In the FreeRDP build, **SELECT** runs an RDP probe to the same host: it asks for a user name and password on the system keyboard, shows each stage, asks you to accept or reject an untrusted server certificate (remembered in memory until the app exits; a changed certificate is rejected) and authenticates with NLA. The password is never logged or saved. **←**/**→** choose the desktop size asked for (400 × 240 first); on a New 3DS **↑**/**↓** switch the CPU between 804 MHz (default) and 268 MHz.
+In the FreeRDP build, **SELECT** runs an RDP probe to the same host: it asks for a user name and password on the system keyboard, shows each stage, asks you to accept or reject an untrusted server certificate (remembered in memory until the app exits; a changed certificate is rejected) and authenticates with NLA. The password is never logged or saved. **←**/**→** choose the desktop size asked for: 400 × 240 first, then 600 × 360, 800 × 480, 1000 × 600 and 1200 × 720, which are scaled down to fit the screen; on a New 3DS **↑**/**↓** switch the CPU between 804 MHz (default) and 268 MHz.
 
 When the first update arrives, the remote desktop fills the top screen and the bottom screen shows a session panel above the log:
 
