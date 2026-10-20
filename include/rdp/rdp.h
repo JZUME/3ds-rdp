@@ -5,8 +5,10 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#include "rdp/region.h"
+
 /*
- * Direct RDP client backend on FreeRDP/WinPR (T05, T06, T07, T08).
+ * Direct RDP client backend on FreeRDP/WinPR (T05, T06, T07, T08, T09).
  *
  * One connection at a time. rdp_start() sets up a FreeRDP client context and
  * runs freerdp_connect() on its own WinPR thread; the main thread polls
@@ -27,6 +29,9 @@
  * thread queues pointer, wheel and keyboard events; the connection thread
  * sends them between updates, so only that thread ever talks to FreeRDP.
  * Each stage of the graphics path is timed (rdp_perf).
+ *
+ * T09 tracks what changed as dirty regions of the viewport (rdp/region.h)
+ * rather than one bounding box, so the view copies only those tiles.
  */
 
 #define RDP_HOST_MAX 64
@@ -145,6 +150,15 @@ typedef struct {
 	u16 pointer_height;
 	u8 pointer_bpp;
 	u32 pointer_errors;     /* shapes too large for the bounded buffer or not decoded */
+	/*
+	 * Bitmap cache trace (T09): bitmap rectangles received, and of those the
+	 * ones whose compressed data repeated one seen recently. The repeats are
+	 * what a bitmap cache could have saved.
+	 */
+	u32 bitmap_rects;
+	u32 bitmap_bytes;
+	u32 bitmap_repeats;
+	u32 bitmap_repeat_bytes;
 	u32 snapshots;          /* snapshot sets written to the SD card */
 	bool snapshot_pending;
 	char snapshot_note[48]; /* the last snapshot's result */
@@ -203,17 +217,13 @@ void rdp_finish(void);
 
 /* --- Display (T08), main thread ------------------------------------------ */
 
-typedef struct {
-	u16 x0, y0, x1, y1; /* x0 == x1: empty */
-} rdp_rect;
-
 /*
  * Lock the 400 x 240 RGB565 viewport (row-major, 400 pixels a row) and
- * report the bounding box of what changed since the last call and the
- * latest viewport_seq. NULL without a session; otherwise the caller must
- * call rdp_viewport_release() soon: the connection thread waits for it.
+ * report the tiles that changed since the last call (T09) and the latest
+ * viewport_seq. NULL without a session; otherwise the caller must call
+ * rdp_viewport_release() soon: the connection thread waits for it.
  */
-const u16 *rdp_viewport_acquire(rdp_rect *changed, u32 *seq);
+const u16 *rdp_viewport_acquire(rdp_region *changed, u32 *seq);
 void rdp_viewport_release(void);
 
 typedef enum {

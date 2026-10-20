@@ -703,6 +703,8 @@ static void run_session(rdpContext *context)
 		handles[count++] = rdp_input_event();
 		if (WaitForMultipleObjects(count, handles, FALSE, RDP_EVENT_WAIT_MS) == WAIT_FAILED) {
 			diag_logf("rdp: wait failed");
+			/* The socket went away under FreeRDP (sleep turns the Wi-Fi off): not a clean end. */
+			freerdp_set_last_error_if_not(context, FREERDP_ERROR_CONNECT_TRANSPORT_FAILED);
 			break;
 		}
 		rdp_input_flush(context);
@@ -710,6 +712,7 @@ static void run_session(rdpContext *context)
 		ok = freerdp_check_event_handles(context);
 		rdp_graphics_time_rx((u32)(diag_now_us() - start));
 		if (!ok) {
+			freerdp_set_last_error_if_not(context, FREERDP_ERROR_CONNECT_TRANSPORT_FAILED);
 			break;
 		}
 		rdp_graphics_poll(context);
@@ -778,8 +781,13 @@ static DWORD WINAPI rdp_thread(LPVOID arg)
 		if (!user_disconnect) {
 			UINT32 info = freerdp_error_info(instance);
 
-			diag_logf("rdp: server ended the session: %s (0x%08lX)", freerdp_get_error_info_string(info),
-				(unsigned long)info);
+			/* Without error info from the host, the connection was lost on our side. */
+			if (info != 0) {
+				diag_logf("rdp: server ended the session: %s (0x%08lX)", freerdp_get_error_info_string(info),
+					(unsigned long)info);
+			} else {
+				diag_logf("rdp: session lost: %s", freerdp_get_last_error_name(error));
+			}
 		}
 		rdp_graphics_finish(context);
 	}
