@@ -299,6 +299,29 @@ size_t rdp_input_text(const char *utf8);
 
 const char *rdp_key_name(rdp_key key);
 
+/* --- Lower-screen pointer (T11), main thread ------------------------------ */
+
+/*
+ * The Trackpad and Touch tabs (source/ui) move the same pointer as the
+ * Circle Pad and hold the same buttons as A and B: a button is down on the
+ * host while either holds it. They do nothing unless the desktop is shown;
+ * hiding it, the system keyboard and a new session release every button.
+ */
+
+/* Trackpad: move the pointer by dx, dy top-screen pixels, in 1/256 pixel, as the Circle Pad does. */
+void rdp_touch_move(int dx, int dy);
+/* Touch: the pointer to the desktop pixel shown at top-screen pixel (x, y). */
+void rdp_touch_point(int x, int y);
+/*
+ * Touch, one to one: move the window one step left or right (dir_x -1 or
+ * 1), up or down, kept on the desktop. False if it could not move.
+ */
+bool rdp_touch_scroll(int dir_x, int dir_y);
+/* Hold or release a button, as A or B held. */
+void rdp_touch_button(rdp_button button, bool down);
+/* Press and release now, at the pointer; nothing if the button is held already. */
+void rdp_touch_click(rdp_button button);
+
 /* Clear a buffer that held a secret; not optimised away. */
 void rdp_wipe(void *buffer, size_t size);
 

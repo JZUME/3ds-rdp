@@ -105,6 +105,35 @@ int rdp_layout_view_y(const rdp_layout *layout, int p)
 	return to_view(p, layout->src_y, layout->src_height, layout->y, layout->height);
 }
 
+/* Viewport pixel c (from the desktop's place) shows the block cols[c] to cols[c + 1] - 1: its middle pixel. */
+static int to_desk(int v, int src_start, int src, int view_start, int view)
+{
+	int c;
+	int first;
+	int end;
+
+	if (src == 0 || view == 0) {
+		return -1;
+	}
+	c = clamp(v - view_start, 0, view - 1);
+	if (src == view) {
+		return src_start + c;
+	}
+	first = c * src / view;
+	end = (c + 1) * src / view;
+	return src_start + (first + end - 1) / 2;
+}
+
+int rdp_layout_desk_x(const rdp_layout *layout, int v)
+{
+	return to_desk(v, layout->src_x, layout->src_width, layout->x, layout->width);
+}
+
+int rdp_layout_desk_y(const rdp_layout *layout, int v)
+{
+	return to_desk(v, layout->src_y, layout->src_height, layout->y, layout->height);
+}
+
 void rdp_scaler_setup(rdp_scaler *scaler, const rdp_layout *layout)
 {
 	const rdp_layout *l = layout;

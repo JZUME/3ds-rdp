@@ -1,12 +1,13 @@
 /*
- * The lower screen (T12): a tab bar along the top, then the Keyboard tab
- * (ui_keyboard.c, the default) or the Logs tab (the session panel and the
- * diag log, printed by the platform consoles).
+ * The lower screen (T12, T11): a tab bar along the top, then the Keys tab
+ * (ui_keyboard.c, the default), the Pad and Touch tabs (ui_pointer.c) or
+ * the Logs tab (the session panel and the diag log, printed by the
+ * platform consoles).
  *
  * The tab bar takes the console rows above the panel (PLATFORM_TAB_ROWS),
- * so the consoles never print over it. While the Keyboard tab is shown the
- * consoles print off-screen (platform_bottom_console_hidden()); the tab
- * bar shows the modifiers that are down in both tabs.
+ * so the consoles never print over it. While another tab than Logs is
+ * shown the consoles print off-screen (platform_bottom_console_hidden());
+ * the tab bar shows the modifiers that are down in every tab.
  */
 #include <3ds.h>
 
@@ -15,9 +16,10 @@
 #include "ui/ui.h"
 #include "ui_draw.h"
 #include "ui_keyboard.h"
+#include "ui_pointer.h"
 
 #define TAB_H (PLATFORM_TAB_ROWS * UI_CHAR_H)
-#define TAB_W 80
+#define TAB_W 56
 
 #define COLOR_BAR UI_RGB(0, 0, 0)
 #define COLOR_TAB UI_RGB(40, 40, 40)
@@ -31,21 +33,36 @@
 
 typedef enum {
 	TAB_KEYBOARD,
+	TAB_TRACKPAD,
+	TAB_TOUCH,
 	TAB_LOGS,
 	TAB_COUNT,
 } tab;
 
-static const char *const s_tab_names[TAB_COUNT] = { "Keyboard", "Logs" };
+static const char *const s_tab_names[TAB_COUNT] = { "Keys", "Pad", "Touch", "Logs" };
 
 static bool s_ready;
 static tab s_tab;
-static u32 s_drawn;
+static u32 s_drawn_keyboard;
+static u32 s_drawn_pointer;
+
+static bool pointer_tab(tab t)
+{
+	return t == TAB_TRACKPAD || t == TAB_TOUCH;
+}
+
+static pointer_mode pointer_tab_mode(tab t)
+{
+	return t == TAB_TOUCH ? POINTER_TOUCH : POINTER_TRACKPAD;
+}
 
 static void draw_bar(u16 *fb)
 {
 	keyboard_modifier mods[4];
 	int count = keyboard_modifiers(mods);
 	int x = UI_W - 4;
+	int width = 0;
+	bool initials;
 
 	ui_fill(fb, 0, 0, UI_W, TAB_H, COLOR_BAR);
 	for (int t = 0; t < TAB_COUNT; t++) {
@@ -66,9 +83,17 @@ static void draw_bar(u16 *fb)
 		ui_text(fb, x, (TAB_H - UI_CHAR_H) / 2, UI_W, "no desktop", COLOR_NOTE);
 		return;
 	}
+	/* Initials (C A S W) when the names do not fit beside the tabs. */
+	for (int i = 0; i < count; i++) {
+		width += ui_text_width(mods[i].name) + (i > 0 ? UI_CHAR_W : 0);
+	}
+	initials = width > x - TAB_COUNT * TAB_W - UI_CHAR_W;
 	for (int i = count - 1; i >= 0; i--) {
-		x -= ui_text_width(mods[i].name);
-		ui_text(fb, x, (TAB_H - UI_CHAR_H) / 2, UI_W, mods[i].name, mods[i].locked ? COLOR_LOCKED : COLOR_LATCHED);
+		char initial[2] = { mods[i].name[0], '\0' };
+		const char *name = initials ? initial : mods[i].name;
+
+		x -= ui_text_width(name);
+		ui_text(fb, x, (TAB_H - UI_CHAR_H) / 2, UI_W, name, mods[i].locked ? COLOR_LOCKED : COLOR_LATCHED);
 		x -= UI_CHAR_W;
 	}
 }
@@ -83,8 +108,11 @@ void ui_redraw(void)
 	draw_bar(fb);
 	if (s_tab == TAB_KEYBOARD) {
 		keyboard_draw(fb, TAB_H);
+	} else if (pointer_tab(s_tab)) {
+		pointer_draw(fb, TAB_H, pointer_tab_mode(s_tab));
 	}
-	s_drawn = keyboard_generation();
+	s_drawn_keyboard = keyboard_generation();
+	s_drawn_pointer = pointer_generation();
 }
 
 static void select_tab(tab next)
@@ -92,8 +120,11 @@ static void select_tab(tab next)
 	if (next == s_tab) {
 		return;
 	}
+	/* Nothing the stylus held down stays down in a tab that is not shown. */
 	if (s_tab == TAB_KEYBOARD) {
 		keyboard_cancel();
+	} else if (pointer_tab(s_tab)) {
+		pointer_cancel();
 	}
 	s_tab = next;
 	platform_bottom_console_hidden(next != TAB_LOGS);
@@ -130,23 +161,35 @@ void ui_update(u32 down, u32 held)
 			}
 		} else if (s_tab == TAB_KEYBOARD) {
 			keyboard_touch_start(touch.px, touch.py, TAB_H, now);
+		} else if (pointer_tab(s_tab)) {
+			pointer_touch_start(pointer_tab_mode(s_tab), touch.px, touch.py, TAB_H, now);
 		}
 	} else if (held & KEY_TOUCH) {
 		hidTouchRead(&touch);
 		keyboard_touch_held(touch.px, touch.py, now);
+		pointer_touch_held(touch.px, touch.py, now);
 	} else {
 		/* Lifted, or a release this loop never saw (the HOME Menu): nothing is held now. */
 		keyboard_touch_end();
+		pointer_touch_end(now);
 	}
 
-	if (keyboard_generation() != s_drawn) {
+	if (keyboard_generation() != s_drawn_keyboard || pointer_generation() != s_drawn_pointer) {
 		ui_redraw();
 	}
 }
 
-void ui_keyboard_enable(bool enabled)
+void ui_input_enable(bool enabled)
 {
 	keyboard_enable(enabled);
+	pointer_enable(enabled);
+}
+
+void ui_touch_mirror(const u16 *viewport, const rdp_rect *rects, size_t count)
+{
+	if (s_ready && s_tab == TAB_TOUCH) {
+		pointer_mirror(platform_bottom_framebuffer(), TAB_H, viewport, rects, count);
+	}
 }
 
 void ui_keyboard_used(void)
