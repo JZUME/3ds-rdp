@@ -7,7 +7,7 @@
 
 ## Tabs
 
-T13 adds a third tab, **Hosts**, with the connection profiles ([profiles-3ds.md](profiles-3ds.md)). The app now starts on it, and showing the desktop switches from it to **Keyboard**.
+Since T11 the tab bar has four tabs, **Keys** (this keyboard, renamed to fit), **Pad**, **Touch** and **Logs**, and shows the modifiers as initials when their names do not fit: see [touch-3ds.md](touch-3ds.md). T13 adds a fifth, **Hosts**, with the connection profiles ([profiles-3ds.md](profiles-3ds.md)): the app now starts on it, and showing the desktop switches from it to **Keys**.
 
 | Tab | Shows | Notes |
 | --- | --- | --- |
@@ -80,7 +80,7 @@ The client tells the host its keyboard is US English (`KeyboardLayout` 0x0409, s
 
 | File | What |
 | --- | --- |
-| `source/ui/ui.c` | Tabs, touch dispatch, redraw; `ui_keyboard_enable()` and `ui_keyboard_used()` for `rdp_view.c` |
+| `source/ui/ui.c` | Tabs, touch dispatch, redraw; `ui_keyboard_enable()` (`ui_input_enable()` since T11) and `ui_keyboard_used()` for `rdp_view.c` |
 | `source/ui/ui_keyboard.c` | The two pages, the modifier states, key repeat and release |
 | `source/ui/ui_draw.c` | Rectangles and 8 × 8 text in the rotated lower framebuffer |
 | `source/platform/platform.c` | The tab bar's rows above the console windows; the off-screen console buffer |

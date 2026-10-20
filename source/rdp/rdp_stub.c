@@ -46,3 +46,34 @@ bool rdp_input_scancode(u16 scancode, bool down, bool repeat)
 	(void)repeat;
 	return false;
 }
+
+/* The lower-screen pointer (T11): no desktop to point at. */
+void rdp_touch_move(int dx, int dy)
+{
+	(void)dx;
+	(void)dy;
+}
+
+void rdp_touch_point(int x, int y)
+{
+	(void)x;
+	(void)y;
+}
+
+bool rdp_touch_scroll(int dir_x, int dir_y)
+{
+	(void)dir_x;
+	(void)dir_y;
+	return false;
+}
+
+void rdp_touch_button(rdp_button button, bool down)
+{
+	(void)button;
+	(void)down;
+}
+
+void rdp_touch_click(rdp_button button)
+{
+	(void)button;
+}

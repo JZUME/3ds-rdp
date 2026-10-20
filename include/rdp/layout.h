@@ -60,6 +60,17 @@ int rdp_layout_view_x(const rdp_layout *layout, int p);
 int rdp_layout_view_y(const rdp_layout *layout, int p);
 
 /*
+ * The inverse (T11): the desktop column (row) that viewport column (row) v
+ * shows, for a touch. Scaled, the middle of v's block of desktop pixels;
+ * one to one, v moved by the pan. A v outside the desktop's place in the
+ * viewport (a letterbox bar) counts as its nearest edge. So
+ * rdp_layout_view_x(layout, rdp_layout_desk_x(layout, v)) == v for every v
+ * that shows the desktop. -1 with no desktop.
+ */
+int rdp_layout_desk_x(const rdp_layout *layout, int v);
+int rdp_layout_desk_y(const rdp_layout *layout, int v);
+
+/*
  * Scaled (T08): viewport column x of the layout averages desktop columns
  * cols[x] to cols[x + 1] - 1, rows likewise; a box filter over whole
  * pixels, so a 1.5x scale alternates 1 and 2 pixel spans. recip[n] is
