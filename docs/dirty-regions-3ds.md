@@ -219,13 +219,13 @@ New 3DS, 804 MHz + L2, 20 October 2026, same host and build line (`T09 dirty reg
 
 - **`full` costs 1.5 ms every frame, 9 % of a 16.7 ms frame**, against 0.06 ms a frame for `dirty` over the same session: dirty regions cut presentation by about 25 times against the simple path. `box` and `dirty` cost the same per pixel copied within the noise (27 and 20 µs per Kpx); their per-frame figures differ with the activity each saw.
 - **The HOME Menu** is handled: the screen was redrawn and the session went on.
-- **The lid:** the redraw on waking works, but there is nothing left to draw. The 3DS turns the Wi-Fi off while it sleeps, the socket is gone when it wakes, and WinPR's wait fails. The log blamed the server and called it a success because no FreeRDP error was set. **Fixed in the client:** a failed wait or event check now sets `ERRCONNECT_CONNECT_TRANSPORT_FAILED` when nothing else did, and the log says `rdp: session lost: …` when the host sent no reason. Keeping the session over a closed lid would mean telling the system not to sleep during a session (`aptSetSleepAllowed(false)`), which keeps the Wi-Fi and the CPU running on battery: a product decision, not done here.
+- **The lid:** the redraw on waking works, but there is nothing left to draw. The 3DS turns the Wi-Fi off while it sleeps, the socket is gone when it wakes, and WinPR's wait fails. The log blamed the server and called it a success because no FreeRDP error was set. **Fixed in the client:** a failed wait or event check now sets `ERRCONNECT_CONNECT_TRANSPORT_FAILED` when nothing else did, and the log says `rdp: session lost: …` when the host sent no reason. Keeping the session over a closed lid would mean telling the system not to sleep during a session (`aptSetSleepAllowed(false)`), which keeps the Wi-Fi and the CPU running on battery. **The project owner chose to keep the current behaviour** (20 October 2026): closing the lid ends the session, and the log says why.
 
 Still to run, optionally: the same activity in `dirty` and `box` back to back, and 268 MHz.
 
 ## Open items
 
-- **Closing the lid ends the session** ([run 2](#run-2)). Either keep the system awake during a session (`aptSetSleepAllowed(false)`, at a battery cost) or reconnect on waking; for now the session ends and says why.
+- **Closing the lid ends the session** ([run 2](#run-2)), by the owner's choice. Keeping the system awake during a session (`aptSetSleepAllowed(false)`) or reconnecting on waking remain options for later.
 - **Flush only what changed:** `gfxFlushBuffers()` costs about 0.3 ms every frame, about ten times what presenting costs over a session. Skipping it on frames that drew nothing on the top screen, or flushing only the columns the region touched, is the next saving on this path.
 - **Connection-thread copy:** overlapping rectangles in one update are still each copied from the surface into the viewport (and box-filtered when scaled). The `copy` timing shows whether that needs the same treatment.
 - **Inverted pointer pixels:** draw monochrome pointers' invert pixels as true XOR against the desktop instead of FreeRDP's checkerboard.
