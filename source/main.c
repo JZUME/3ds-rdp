@@ -8,6 +8,7 @@
 #include "platform/net.h"
 #include "platform/platform.h"
 #include "rdp/rdp.h"
+#include "ui/ui.h"
 
 /* The Homebrew Launcher passes the .3dsx path; its size goes in the T05 record. */
 static void log_binary(int argc, char **argv)
@@ -33,6 +34,7 @@ int main(int argc, char **argv)
 	net_init();
 	net_harness_init();
 	net_harness_draw();
+	ui_init();
 
 	while (platform_running()) {
 		u32 down;
@@ -56,6 +58,7 @@ int main(int argc, char **argv)
 			net_harness_update(down, platform_keys_held());
 		}
 
+		ui_update(down, platform_keys_held());
 		diag_pump();
 		platform_end_frame();
 	}

@@ -24,6 +24,7 @@
 #include "diag/diag.h"
 #include "platform/platform.h"
 #include "rdp_view.h"
+#include "ui/ui.h"
 
 #define SCREEN_W RDP_VIEWPORT_WIDTH
 #define SCREEN_H RDP_VIEWPORT_HEIGHT
@@ -500,6 +501,10 @@ static void button(rdp_button which, bool *held, bool down)
 	if (*held != down) {
 		*held = down;
 		rdp_input_button(which, down, (u16)s_px, (u16)s_py);
+		if (!down) {
+			/* Ctrl+click and the like: a modifier latched on the keyboard was for this click. */
+			ui_keyboard_used();
+		}
 	}
 }
 
@@ -538,6 +543,7 @@ static void arrow_keys(u32 down, u32 held, u32 up, u64 now)
 		} else if ((up & map[i].button) && s_key_held[key]) {
 			s_key_held[key] = false;
 			rdp_input_key(key, false, false);
+			ui_keyboard_used();
 		} else if ((held & map[i].button) && s_key_held[key] && now >= s_key_next_ms[key]) {
 			s_key_next_ms[key] = now + KEY_REPEAT_MS;
 			rdp_input_key(key, true, true);
@@ -573,7 +579,9 @@ static void type_text(void)
 	char text[TEXT_MAX * 4 + 1];
 	SwkbdButton pressed;
 
+	/* Unicode text is not typed with Shift or Ctrl held: the lower-screen keyboard lets go too. */
 	release_all();
+	ui_keyboard_enable(false);
 	memset(text, 0, sizeof(text));
 	swkbdInit(&kbd, SWKBD_TYPE_NORMAL, 2, TEXT_MAX);
 	swkbdSetHintText(&kbd, "Text to type on the remote desktop");
@@ -590,6 +598,8 @@ static void type_text(void)
 	/* The keyboard applet drew over both screens. */
 	s_full = true;
 	s_cursor_dirty = true;
+	ui_keyboard_enable(true);
+	ui_redraw();
 	rdp_view_panel(NULL, true);
 }
 
@@ -598,6 +608,7 @@ static void type_text(void)
 void rdp_view_reset(void)
 {
 	s_shown = false;
+	ui_keyboard_enable(false);
 	s_px = -1;
 	s_py = -1;
 	s_desk_w = 0;
@@ -637,6 +648,8 @@ void rdp_view_show(bool shown)
 		return;
 	}
 	s_shown = shown;
+	/* The lower-screen keyboard types only on a desktop that is shown. */
+	ui_keyboard_enable(shown);
 	if (shown) {
 		s_full = true;
 		s_cursor_dirty = true;

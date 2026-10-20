@@ -49,3 +49,11 @@ bool rdp_probe_update(u32 keys_down, u32 keys_held, u32 keys_up)
 void rdp_probe_shutdown(void)
 {
 }
+
+bool rdp_input_scancode(u16 scancode, bool down, bool repeat)
+{
+	(void)scancode;
+	(void)down;
+	(void)repeat;
+	return false;
+}

@@ -11,6 +11,7 @@
 #include "platform/net.h"
 #include "platform/platform.h"
 #include "rdp/rdp.h"
+#include "ui/ui.h"
 
 #define HOST_MAX 64
 
@@ -181,6 +182,7 @@ void net_harness_draw(void)
 static void edit_host(void)
 {
 	SwkbdState kbd;
+	SwkbdButton pressed;
 	char buf[HOST_MAX];
 
 	swkbdInit(&kbd, SWKBD_TYPE_WESTERN, 2, HOST_MAX - 1);
@@ -188,7 +190,10 @@ static void edit_host(void)
 	swkbdSetInitialText(&kbd, s_config.host);
 	swkbdSetValidation(&kbd, SWKBD_NOTBLANK_NOTEMPTY, 0, 0);
 
-	if (swkbdInputText(&kbd, buf, sizeof(buf)) == SWKBD_BUTTON_CONFIRM) {
+	pressed = swkbdInputText(&kbd, buf, sizeof(buf));
+	/* The system keyboard drew over the lower screen. */
+	ui_redraw();
+	if (pressed == SWKBD_BUTTON_CONFIRM) {
 		snprintf(s_config.host, sizeof(s_config.host), "%s", trim(buf));
 		save_config();
 		diag_logf("host set to %s", s_config.host);
@@ -198,6 +203,7 @@ static void edit_host(void)
 static void edit_port(void)
 {
 	SwkbdState kbd;
+	SwkbdButton pressed;
 	char buf[8];
 	char initial[8];
 	u32 port;
@@ -207,7 +213,9 @@ static void edit_port(void)
 	swkbdSetInitialText(&kbd, initial);
 	swkbdSetValidation(&kbd, SWKBD_NOTEMPTY, 0, 0);
 
-	if (swkbdInputText(&kbd, buf, sizeof(buf)) != SWKBD_BUTTON_CONFIRM) {
+	pressed = swkbdInputText(&kbd, buf, sizeof(buf));
+	ui_redraw();
+	if (pressed != SWKBD_BUTTON_CONFIRM) {
 		return;
 	}
 

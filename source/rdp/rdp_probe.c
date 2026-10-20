@@ -19,6 +19,7 @@
 #include "platform/platform.h"
 #include "rdp/rdp.h"
 #include "rdp_view.h"
+#include "ui/ui.h"
 
 /* Top-screen rows owned by the probe while it is active (the harness's area). */
 #define ROW_FIRST 12
@@ -319,6 +320,7 @@ void rdp_probe_start(const char *host, u16 port, u32 timeout_ms)
 {
 	rdp_credentials credentials;
 	rdp_status st;
+	bool ok;
 
 	if (s_active) {
 		return;
@@ -327,7 +329,10 @@ void rdp_probe_start(const char *host, u16 port, u32 timeout_ms)
 		diag_logf("set a host first (X)");
 		return;
 	}
-	if (!ask_credentials(&credentials)) {
+	ok = ask_credentials(&credentials);
+	/* The system keyboard drew over the lower screen. */
+	ui_redraw();
+	if (!ok) {
 		diag_logf("rdp probe cancelled at credentials");
 		return;
 	}
