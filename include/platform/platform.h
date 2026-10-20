@@ -5,12 +5,17 @@
 #include <stdbool.h>
 
 /*
- * The bottom screen is split: a fixed panel in the first PLATFORM_PANEL_ROWS
- * rows (the RDP session's status, T08), a rule, and the scrolling diag log
- * in the rest.
+ * The bottom screen is split: a tab bar in the first PLATFORM_TAB_ROWS rows
+ * (source/ui, T12), then a fixed panel of PLATFORM_PANEL_ROWS rows (the RDP
+ * session's status, T08), a rule, and the scrolling diag log in the rest.
  */
+#define PLATFORM_TAB_ROWS 3
 #define PLATFORM_PANEL_ROWS 9
 #define PLATFORM_PANEL_COLS 40
+
+/* The bottom screen in pixels; its framebuffer is rotated like the top one's. */
+#define PLATFORM_BOTTOM_WIDTH 320
+#define PLATFORM_BOTTOM_HEIGHT 240
 
 bool platform_init(void);
 void platform_exit(void);
@@ -35,6 +40,15 @@ const char *platform_cpu_name(void);
 void platform_select_top(void);
 void platform_select_bottom(void);
 void platform_select_panel(void);
+
+/*
+ * Hidden: the panel and the log go on printing into an off-screen copy of
+ * the bottom screen, so the screen is free for the keyboard (T12). Shown:
+ * that copy is put back on the screen, the log whole and up to date.
+ */
+void platform_bottom_console_hidden(bool hidden);
+/* RGB565, 240 pixels a column, 320 columns; NULL if it is not that. */
+u16 *platform_bottom_framebuffer(void);
 
 /* Push console text to the LCD now, for output written during a long call. */
 void platform_flush_screen(void);

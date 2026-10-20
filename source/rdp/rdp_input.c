@@ -196,18 +196,25 @@ bool rdp_input_wheel(int steps, u16 x, u16 y)
 	return ok;
 }
 
-bool rdp_input_key(rdp_key key, bool down, bool repeat)
-{
-	input_event event = { .type = EVENT_KEY, .down = down, .repeat = down && repeat };
+/* rdp_input_scancode() takes FreeRDP's own encoding of the extended keys. */
+_Static_assert(RDP_SCANCODE_UP == (0x100 | 0x48), "RDP_SCANCODE_* is no longer set 1 plus KBDEXT");
 
-	if (key >= RDP_KEY_COUNT) {
-		return false;
-	}
-	event.code = s_keys[key].scancode;
+bool rdp_input_scancode(u16 scancode, bool down, bool repeat)
+{
+	input_event event = { .type = EVENT_KEY, .down = down, .repeat = down && repeat, .code = scancode };
+
 	if (down && !repeat) {
 		event.marker = "key";
 	}
 	return push(&event);
+}
+
+bool rdp_input_key(rdp_key key, bool down, bool repeat)
+{
+	if (key >= RDP_KEY_COUNT) {
+		return false;
+	}
+	return rdp_input_scancode((u16)s_keys[key].scancode, down, repeat);
 }
 
 /* Decode one UTF-8 sequence; invalid bytes become U+FFFD. Returns the bytes used. */
