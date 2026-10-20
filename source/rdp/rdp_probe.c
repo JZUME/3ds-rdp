@@ -1,12 +1,13 @@
 /*
- * RDP connection probe (T05, T06, T07, T08, T09): one FreeRDP connection to the
+ * RDP connection probe (T05 to T10): one FreeRDP connection to the
  * T02 harness's host and port, drawn on the top screen while it runs. It
  * asks for a user name and password first, then shows the stages and the
  * certificate prompt. Once the session paints, the top screen shows the
  * remote desktop and the buttons drive its pointer and keyboard
  * (rdp_view.c); SELECT switches to the status screen with the negotiated
  * graphics and the updates received. START (or B on the status screen)
- * disconnects; Y saves a snapshot of the surface; X on the status screen
+ * disconnects. On the desktop Y switches between fit and one to one zoom
+ * (T10); on the status screen Y saves a snapshot of the surface and X
  * chooses how the desktop is drawn (T09). A summary with timings and heap
  * figures goes to diag; the password never does.
  */
@@ -267,10 +268,11 @@ static void report(const rdp_status *st)
 			st->user_disconnect ? "by user (clean disconnect)" : "by server or error");
 	}
 	if (gfx->width != 0) {
-		diag_logf("rdp desktop asked %ux%u, negotiated %ux%u %u bpp, %s; shown %ux%u at %u,%u",
+		diag_logf("rdp desktop asked %ux%u, negotiated %ux%u %u bpp, %s; shown %ux%u at %u,%u%s",
 			s_target.width, s_target.height, gfx->width, gfx->height, gfx->color_depth,
-			gfx->classic ? "classic bitmap updates and orders" : "NOT classic", gfx->view_width,
-			gfx->view_height, gfx->view_x, gfx->view_y);
+			gfx->classic ? "classic bitmap updates and orders" : "NOT classic", gfx->layout.width,
+			gfx->layout.height, gfx->layout.x, gfx->layout.y,
+			rdp_layout_cropped(&gfx->layout) ? " (1:1, panned)" : "");
 		if (gfx->frames > 0) {
 			diag_logf("rdp first update %lu ms after activation, %lu ms from start without user waits; %lu updates",
 				(unsigned long)gfx->first_frame_ms, (unsigned long)(st->connect_ms + gfx->first_frame_ms),
@@ -418,9 +420,6 @@ bool rdp_probe_update(u32 keys_down, u32 keys_held, u32 keys_up)
 		if (keys_down & KEY_SELECT) {
 			show_status();
 		} else {
-			if (keys_down & KEY_Y) {
-				rdp_request_snapshot();
-			}
 			rdp_view_frame(&st, keys_down, keys_held, keys_up);
 		}
 	} else if (keys_down & KEY_B) {

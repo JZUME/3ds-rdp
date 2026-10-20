@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#include "rdp/layout.h"
 #include "rdp/region.h"
 
 /*
@@ -32,6 +33,9 @@
  *
  * T09 tracks what changed as dirty regions of the viewport (rdp/region.h)
  * rather than one bounding box, so the view copies only those tiles.
+ *
+ * T10 adds one to one zoom: the viewport then shows a 400 x 240 window of
+ * the desktop, panned by the view (rdp/layout.h, rdp_viewport_zoom()).
  */
 
 #define RDP_HOST_MAX 64
@@ -109,6 +113,7 @@ typedef struct {
 	rdp_timing convert; /* inside paint: FreeRDP's pixel copies and colour conversion (freerdp_image_copy*) */
 	rdp_timing copy;    /* EndPaint: the painted rectangles copied into the viewport */
 	rdp_timing send;    /* input events sent */
+	rdp_timing zoom;    /* the viewport laid out again and filled for a zoom or pan (T10) */
 	u32 send_errors;    /* input events FreeRDP refused */
 	u32 input_dropped;  /* input events lost to a full queue */
 	u32 session_ms;     /* activation to now */
@@ -163,11 +168,11 @@ typedef struct {
 	bool snapshot_pending;
 	char snapshot_note[48]; /* the last snapshot's result */
 	u32 viewport_seq;       /* updates that changed the viewport (T08) */
-	/* Where the desktop is in the viewport: all of it, scaled down to fit if it is larger (T08). */
-	u16 view_x;
-	u16 view_y;
-	u16 view_width;
-	u16 view_height;
+	/*
+	 * Where the desktop is in the viewport: all of it, scaled down to fit if
+	 * it is larger (T08), or a window of it one to one (T10).
+	 */
+	rdp_layout layout;
 	rdp_marker marker;
 	rdp_perf perf;
 } rdp_graphics;
@@ -219,12 +224,21 @@ void rdp_finish(void);
 
 /*
  * Lock the 400 x 240 RGB565 viewport (row-major, 400 pixels a row) and
- * report the tiles that changed since the last call (T09) and the latest
- * viewport_seq. NULL without a session; otherwise the caller must call
- * rdp_viewport_release() soon: the connection thread waits for it.
+ * report the tiles that changed since the last call (T09), the latest
+ * viewport_seq and the layout the viewport holds now (T10). NULL without a
+ * session; otherwise the caller must call rdp_viewport_release() soon: the
+ * connection thread waits for it.
  */
-const u16 *rdp_viewport_acquire(rdp_region *changed, u32 *seq);
+const u16 *rdp_viewport_acquire(rdp_region *changed, u32 *seq, rdp_layout *layout);
 void rdp_viewport_release(void);
+
+/*
+ * Show the desktop to fit or one to one from desktop pixel (pan_x, pan_y)
+ * (T10), kept on the desktop. The connection thread redraws the viewport
+ * between updates, marks it all changed, and keeps the zoom across a resize.
+ * A new session starts in fit.
+ */
+void rdp_viewport_zoom(rdp_zoom zoom, int pan_x, int pan_y);
 
 typedef enum {
 	RDP_CURSOR_HIDDEN,  /* the host hid it */

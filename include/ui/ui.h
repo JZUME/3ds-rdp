@@ -12,8 +12,8 @@
  * - Logs: the session panel and the diag log (T08). While the keyboard is
  *   shown they go on printing off-screen and come back whole.
  *
- * Main thread only. The trackpad and direct-touch pointer modes (T10, T11)
- * will be further tabs.
+ * Main thread only. The trackpad and direct-touch pointer modes (T11) will
+ * be further tabs.
  */
 
 void ui_init(void);

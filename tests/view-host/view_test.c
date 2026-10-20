@@ -1,17 +1,30 @@
 /*
- * Host test of the desktop presentation (T09): builds the real
- * source/rdp/rdp_view.c and rdp_region.c on Linux against stand-ins for
- * libctru, diag, platform, the lower-screen UI and the FreeRDP backend,
- * then drives scripted sessions and compares the framebuffer after every
- * frame with what it must show: the viewport, with the cursor drawn over it
- * exactly once.
+ * Host test of the desktop presentation (T09, T10): builds the real
+ * source/rdp/rdp_view.c, rdp_region.c and rdp_layout.c on Linux against
+ * stand-ins for libctru, diag, platform, the lower-screen UI and the
+ * FreeRDP backend, then drives scripted sessions and compares the
+ * framebuffer after every frame with what it must show: the viewport, with
+ * the cursor drawn over it exactly once.
+ *
+ * The stand-in backend keeps a desktop surface and fills the viewport from
+ * it with the real rdp_layout.c, as rdp_graphics.c does, and applies a zoom
+ * or pan the view asks for before the next frame, as the connection thread
+ * does between updates.
  *
  *   region    rdp_region against a brute-force tile map
- *   present   random updates, cursor moves and shapes, keyboard and HOME
- *             Menu redraws, in every render mode and desktop layout
+ *   layout    rdp_layout_make(): fit as T08 laid it out, one to one panned
+ *             and kept on the desktop, at every size
+ *   scaler    the viewport against the desktop, pixel for pixel, one to one
+ *             and box-filtered, whole and update by update
+ *   present   random updates, cursor moves and shapes, zoom switches,
+ *             keyboard and HOME Menu redraws, in every render mode and
+ *             desktop layout
  *   check     check mode finds and repairs stale and double-drawn pixels
  *   pointer   the cursor is drawn in the screen pixel that shows the
- *             desktop pixel under it, at every scale
+ *             desktop pixel under it, and a click goes to that desktop
+ *             pixel, at every scale and pan
+ *   follow    one to one, the window follows the Circle Pad pointer to
+ *             every edge of the desktop and keeps it in view
  *   workload  pixels and rectangles copied per mode for typical desktop
  *             activity (printed, not checked)
  *
@@ -32,6 +45,10 @@
 #define W RDP_VIEWPORT_WIDTH
 #define H RDP_VIEWPORT_HEIGHT
 
+/* Room for the largest desktop the harness asks for (1200 x 720) and the letterboxed 1024 x 768. */
+#define DESK_MAX_W 1200
+#define DESK_MAX_H 768
+
 static int s_failures;
 
 #define CHECK(cond, ...)                                                                                     \
@@ -51,6 +68,25 @@ static u16 t_fb[W * H]; /* rotated, as the 3DS top screen: 400 columns of 240 */
 static rdp_region t_changed;
 static u32 t_seq;
 static bool t_locked;
+
+/* The desktop surface (DESK_MAX_W pixels a row), and how the viewport shows it now. */
+static u16 t_desk[DESK_MAX_W * DESK_MAX_H];
+static int t_desk_w;
+static int t_desk_h;
+static rdp_scaler t_scaler;
+
+/* The zoom the view asked for, applied before the next frame. */
+static bool t_zoom_pending;
+static rdp_zoom t_zoom;
+static int t_pan_x;
+static int t_pan_y;
+static u32 t_zoom_requests;
+/* Draw it in the view's own frame, between its status read and its acquire, not before the frame. */
+static bool t_zoom_late;
+
+/* The last button press sent, in desktop pixels. */
+static int t_click_x;
+static int t_click_y;
 
 static rdp_cursor t_cursor;
 static u32 t_cursor_generation = 1;
@@ -201,14 +237,30 @@ const char *platform_cpu_name(void)
 	return "host";
 }
 
-const u16 *rdp_viewport_acquire(rdp_region *changed, u32 *seq)
+static void backend_zoom(void);
+
+const u16 *rdp_viewport_acquire(rdp_region *changed, u32 *seq, rdp_layout *layout)
 {
 	CHECK(!t_locked, "viewport acquired twice");
+	/* Sometimes the connection thread got there after the view read the status: its layout is older than this. */
+	if (t_zoom_late) {
+		backend_zoom();
+	}
 	t_locked = true;
 	*changed = t_changed;
 	*seq = t_seq;
+	*layout = t_scaler.layout;
 	rdp_region_clear(&t_changed);
 	return t_viewport;
+}
+
+void rdp_viewport_zoom(rdp_zoom zoom, int pan_x, int pan_y)
+{
+	t_zoom_pending = true;
+	t_zoom = zoom;
+	t_pan_x = pan_x;
+	t_pan_y = pan_y;
+	t_zoom_requests++;
 }
 
 void rdp_viewport_release(void)
@@ -248,9 +300,10 @@ bool rdp_input_move(u16 x, u16 y)
 bool rdp_input_button(rdp_button button, bool down, u16 x, u16 y)
 {
 	(void)button;
-	(void)down;
-	(void)x;
-	(void)y;
+	if (down) {
+		t_click_x = x;
+		t_click_y = y;
+	}
 	return true;
 }
 
@@ -295,19 +348,25 @@ typedef struct {
 	const char *name;
 	u16 width; /* desktop */
 	u16 height;
-	u16 view_x; /* where rdp_graphics.c puts it in the viewport */
+	rdp_zoom zoom;
+	u16 view_x; /* where the desktop must be in the viewport: for fit, where T08 put it */
 	u16 view_y;
 	u16 view_width;
 	u16 view_height;
 } layout;
 
 static const layout s_layouts[] = {
-	{ "400x240 1:1", 400, 240, 0, 0, 400, 240 },
-	{ "600x360 fit", 600, 360, 0, 0, 400, 240 },
-	{ "1200x720 fit", 1200, 720, 0, 0, 400, 240 },
-	{ "1024x768 letterbox", 1024, 768, 40, 0, 320, 240 },
-	{ "320x200 1:1", 320, 200, 0, 0, 320, 200 },
+	{ "400x240 1:1", 400, 240, RDP_ZOOM_FIT, 0, 0, 400, 240 },
+	{ "600x360 fit", 600, 360, RDP_ZOOM_FIT, 0, 0, 400, 240 },
+	{ "1200x720 fit", 1200, 720, RDP_ZOOM_FIT, 0, 0, 400, 240 },
+	{ "1024x768 letterbox", 1024, 768, RDP_ZOOM_FIT, 40, 0, 320, 240 },
+	{ "320x200 1:1", 320, 200, RDP_ZOOM_FIT, 0, 0, 320, 200 },
+	{ "800x480 zoom 1:1", 800, 480, RDP_ZOOM_ONE, 0, 0, 400, 240 },
+	{ "1200x720 zoom 1:1", 1200, 720, RDP_ZOOM_ONE, 0, 0, 400, 240 },
+	{ "1024x200 zoom 1:1", 1024, 200, RDP_ZOOM_ONE, 0, 0, 400, 200 },
 };
+
+#define LAYOUTS (sizeof(s_layouts) / sizeof(s_layouts[0]))
 
 static u32 s_rand = 1;
 
@@ -317,7 +376,7 @@ static u32 rnd(u32 n)
 	return (s_rand >> 8) % n;
 }
 
-/* The screen pixel whose block of desktop pixels holds p, from the box filter's own tables (rdp_graphics.c). */
+/* The screen pixel whose block of desktop pixels holds p, from the box filter's own tables (rdp_layout.c). */
 static int block_of(int p, int desk, int view)
 {
 	if (desk == view) {
@@ -331,6 +390,21 @@ static int block_of(int p, int desk, int view)
 	return -1;
 }
 
+/* The screen column (row) that must show desktop column (row) p in the layout the viewport holds. */
+static int ref_x(int p)
+{
+	const rdp_layout *l = &t_scaler.layout;
+
+	return l->x + (l->width == l->src_width ? p - l->src_x : block_of(p, l->src_width, l->width));
+}
+
+static int ref_y(int p)
+{
+	const rdp_layout *l = &t_scaler.layout;
+
+	return l->y + (l->height == l->src_height ? p - l->src_y : block_of(p, l->src_height, l->height));
+}
+
 static u16 ref_blend(u16 dst, u16 src, u32 alpha)
 {
 	u32 inv = 255 - alpha;
@@ -342,14 +416,14 @@ static u16 ref_blend(u16 dst, u16 src, u32 alpha)
 }
 
 /* What the screen must show, row-major: the viewport and the cursor over it, once. */
-static void expected(const layout *l, u16 *out)
+static void expected(u16 *out)
 {
 	memcpy(out, t_viewport, sizeof(t_viewport));
 	if (t_cursor.kind != RDP_CURSOR_SHAPE || t_cursor.width == 0) {
 		return;
 	}
-	int ox = l->view_x + block_of(t_px, l->width, l->view_width) - t_cursor.hot_x;
-	int oy = l->view_y + block_of(t_py, l->height, l->view_height) - t_cursor.hot_y;
+	int ox = ref_x(t_px) - t_cursor.hot_x;
+	int oy = ref_y(t_py) - t_cursor.hot_y;
 
 	for (int cy = 0; cy < t_cursor.height; cy++) {
 		for (int cx = 0; cx < t_cursor.width; cx++) {
@@ -369,12 +443,12 @@ static void expected(const layout *l, u16 *out)
 }
 
 /* Pixels where the screen differs from what it must show. */
-static u32 compare(const layout *l, int *first_x, int *first_y)
+static u32 compare(int *first_x, int *first_y)
 {
 	static u16 want[W * H];
 	u32 wrong = 0;
 
-	expected(l, want);
+	expected(want);
 	for (int x = 0; x < W; x++) {
 		for (int y = 0; y < H; y++) {
 			if (t_fb[x * H + (H - 1 - y)] != want[y * W + x]) {
@@ -418,22 +492,51 @@ static void new_cursor(u16 width, u16 height, u16 hot_x, u16 hot_y, bool translu
 	t_cursor_generation++;
 }
 
+/* The backend lays the viewport out again and fills it from the desktop, as rdp_graphics.c does. */
+static void relayout(rdp_zoom zoom, int pan_x, int pan_y)
+{
+	rdp_layout layout = rdp_layout_make(t_desk_w, t_desk_h, zoom, pan_x, pan_y);
+
+	if (rdp_layout_equal(&layout, &t_scaler.layout)) {
+		return;
+	}
+	rdp_scaler_setup(&t_scaler, &layout);
+	memset(t_viewport, 0, sizeof(t_viewport));
+	rdp_scaler_copy(&t_scaler, (const u8 *)t_desk, DESK_MAX_W * sizeof(u16), 0, 0, t_desk_w, t_desk_h, t_viewport,
+		&t_changed);
+	rdp_region_fill(&t_changed);
+	t_seq++;
+}
+
+/* The whole desktop copied into the viewport again, in the same layout. */
+static void repaint(void)
+{
+	rdp_layout layout = t_scaler.layout;
+
+	memset(&t_scaler.layout, 0, sizeof(t_scaler.layout));
+	relayout(rdp_layout_cropped(&layout) ? RDP_ZOOM_ONE : RDP_ZOOM_FIT, layout.src_x, layout.src_y);
+}
+
+/* The view as it is set up for zoom: Y until it is. */
+static void set_zoom(rdp_zoom zoom);
+
 static void start(const layout *l, rdp_render_mode mode)
 {
 	memset(&s_st, 0, sizeof(s_st));
+	t_desk_w = l->width;
+	t_desk_h = l->height;
+	for (size_t i = 0; i < DESK_MAX_W * DESK_MAX_H; i++) {
+		t_desk[i] = (u16)(i * 2654435761u >> 16);
+	}
+	/* As rdp_graphics_reset() and rdp_graphics_start(): every session starts in fit. */
+	memset(&t_scaler.layout, 0, sizeof(t_scaler.layout));
+	t_zoom_pending = false;
+	relayout(RDP_ZOOM_FIT, 0, 0);
 	s_st.graphics.active = true;
 	s_st.graphics.width = l->width;
 	s_st.graphics.height = l->height;
-	s_st.graphics.view_x = l->view_x;
-	s_st.graphics.view_y = l->view_y;
-	s_st.graphics.view_width = l->view_width;
-	s_st.graphics.view_height = l->view_height;
-	for (size_t i = 0; i < W * H; i++) {
-		t_viewport[i] = (u16)(i * 2654435761u >> 16);
-	}
+	s_st.graphics.layout = t_scaler.layout;
 	memset(t_fb, 0, sizeof(t_fb));
-	rdp_region_fill(&t_changed);
-	t_seq++;
 	memset(t_report, 0, sizeof(t_report));
 	/* As rdp_graphics_reset(): a new session starts with no host-set position. */
 	t_host_generation = 0;
@@ -445,28 +548,62 @@ static void start(const layout *l, rdp_render_mode mode)
 	rdp_view_reset();
 	set_mode(mode);
 	rdp_view_show(true);
+	set_zoom(l->zoom);
+}
+
+/* The connection thread, between updates: a zoom or pan asked for is drawn. */
+static void backend_zoom(void)
+{
+	if (t_zoom_pending) {
+		t_zoom_pending = false;
+		relayout(t_zoom, t_pan_x, t_pan_y);
+	}
 }
 
 static void frame(u32 down, u32 held, u32 up)
 {
+	backend_zoom();
+	s_st.graphics.layout = t_scaler.layout;
 	t_ms += 16;
 	rdp_view_frame(&s_st, down, held, up);
 }
 
-/* An update: a rectangle of the viewport painted, as rdp_graphics.c copies it, and its tiles marked. */
+static void set_zoom(rdp_zoom zoom)
+{
+	bool cropped = zoom == RDP_ZOOM_ONE && (t_desk_w > W || t_desk_h > H);
+
+	if (rdp_view_zoom() != zoom) {
+		frame(KEY_Y, 0, 0);
+	}
+	/*
+	 * The view asks at its first frame of a session (one to one is kept from
+	 * the last); the backend draws it before the next.
+	 */
+	for (int i = 0; i < 3 && rdp_layout_cropped(&t_scaler.layout) != cropped; i++) {
+		frame(0, 0, 0);
+	}
+	CHECK(rdp_view_zoom() == zoom && rdp_layout_cropped(&t_scaler.layout) == cropped, "zoom not switched");
+}
+
+/* An update: a rectangle of the desktop painted, and copied into the viewport as rdp_graphics.c does. */
 static void paint(int x0, int y0, int x1, int y1, u16 colour, bool pattern)
 {
 	x0 = x0 < 0 ? 0 : x0;
 	y0 = y0 < 0 ? 0 : y0;
-	x1 = x1 > W ? W : x1;
-	y1 = y1 > H ? H : y1;
+	x1 = x1 > t_desk_w ? t_desk_w : x1;
+	y1 = y1 > t_desk_h ? t_desk_h : y1;
+	if (x0 >= x1 || y0 >= y1) {
+		return;
+	}
 	for (int y = y0; y < y1; y++) {
 		for (int x = x0; x < x1; x++) {
-			t_viewport[y * W + x] = pattern ? (u16)(colour ^ (x * 7 + y * 13)) : colour;
+			t_desk[y * DESK_MAX_W + x] = pattern ? (u16)(colour ^ (x * 7 + y * 13)) : colour;
 		}
 	}
-	rdp_region_add(&t_changed, x0, y0, x1, y1);
-	t_seq++;
+	if (rdp_scaler_copy(&t_scaler, (const u8 *)t_desk, DESK_MAX_W * sizeof(u16), x0, y0, x1, y1, t_viewport,
+		&t_changed)) {
+		t_seq++;
+	}
 }
 
 static void host_moves_pointer(const layout *l, int x, int y)
@@ -607,6 +744,316 @@ static void test_region(void)
 	}
 }
 
+/* Fit is laid out as T08 did; one to one is a screen-sized window kept on the desktop, at every size and pan. */
+static void test_layout(void)
+{
+	static const struct {
+		int width;
+		int height;
+	} sizes[] = {
+		{ 400, 240 }, { 600, 360 }, { 800, 480 }, { 1000, 600 }, { 1200, 720 }, { 1024, 768 }, { 1280, 720 },
+		{ 1024, 200 }, { 200, 1024 }, { 320, 200 }, { 401, 240 }, { 400, 241 }, { 2048, 2048 },
+	};
+
+	for (size_t li = 0; li < LAYOUTS; li++) {
+		const layout *l = &s_layouts[li];
+		rdp_layout got = rdp_layout_make(l->width, l->height, l->zoom, 0, 0);
+
+		CHECK(got.x == l->view_x && got.y == l->view_y && got.width == l->view_width && got.height == l->view_height,
+			"%s: laid out %ux%u at %u,%u", l->name, got.width, got.height, got.x, got.y);
+	}
+
+	for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+		int dw = sizes[i].width;
+		int dh = sizes[i].height;
+		int ww = dw < W ? dw : W;
+		int wh = dh < H ? dh : H;
+		rdp_layout fit = rdp_layout_make(dw, dh, RDP_ZOOM_FIT, 0, 0);
+
+		/* Fit: all of the desktop, in the viewport, the same factor both ways (to a pixel), centred. */
+		CHECK(fit.src_x == 0 && fit.src_y == 0 && fit.src_width == dw && fit.src_height == dh, "%dx%d fit source", dw,
+			dh);
+		CHECK(fit.x + fit.width <= W && fit.y + fit.height <= H && (fit.width == W || fit.height == H ||
+			!rdp_layout_scaled(&fit)), "%dx%d fit %ux%u at %u,%u", dw, dh, fit.width, fit.height, fit.x, fit.y);
+		CHECK(abs(fit.width * dh - fit.height * dw) <= (dw > dh ? dw : dh), "%dx%d fit changes the shape: %ux%u", dw,
+			dh, fit.width, fit.height);
+		CHECK(!rdp_layout_cropped(&fit), "%dx%d fit is cropped", dw, dh);
+
+		for (int round = 0; round < 200; round++) {
+			int px = (int)rnd((u32)dw + 400) - 200;
+			int py = (int)rnd((u32)dh + 400) - 200;
+			int want_x = px < 0 ? 0 : (px > dw - ww ? dw - ww : px);
+			int want_y = py < 0 ? 0 : (py > dh - wh ? dh - wh : py);
+			rdp_layout one = rdp_layout_make(dw, dh, RDP_ZOOM_ONE, px, py);
+
+			if (round == 0) {
+				px = 0;
+				py = 0;
+				one = rdp_layout_make(dw, dh, RDP_ZOOM_ONE, dw, dh);
+				want_x = dw - ww;
+				want_y = dh - wh;
+			}
+			CHECK(!rdp_layout_scaled(&one) && one.width == ww && one.height == wh && one.x == 0 && one.y == 0 &&
+				one.src_x == want_x && one.src_y == want_y && one.desk_width == dw && one.desk_height == dh,
+				"%dx%d one to one from %d,%d: %ux%u of it from %u,%u at %u,%u", dw, dh, px, py, one.src_width,
+				one.src_height, one.src_x, one.src_y, one.x, one.y);
+			CHECK(rdp_layout_cropped(&one) == (dw > W || dh > H), "%dx%d one to one cropped", dw, dh);
+			for (int p = 0; p < 4; p++) {
+				int x = one.src_x + (int)rnd(ww);
+				int y = one.src_y + (int)rnd(wh);
+
+				CHECK(rdp_layout_view_x(&one, x) == x - one.src_x && rdp_layout_view_y(&one, y) == y - one.src_y,
+					"%dx%d one to one maps %d,%d to %d,%d", dw, dh, x, y, rdp_layout_view_x(&one, x),
+					rdp_layout_view_y(&one, y));
+			}
+			/* Left of or above the window: off the screen, one pixel per desktop pixel. */
+			CHECK(one.src_x == 0 || rdp_layout_view_x(&one, one.src_x - 1) == -1, "%dx%d left of the window", dw, dh);
+			CHECK(one.src_y == 0 || rdp_layout_view_y(&one, one.src_y - 1) == -1, "%dx%d above the window", dw, dh);
+		}
+		/* A desktop that fits is shown the same way in both. */
+		if (dw <= W && dh <= H) {
+			rdp_layout one = rdp_layout_make(dw, dh, RDP_ZOOM_ONE, 50, 50);
+
+			CHECK(rdp_layout_equal(&one, &fit), "%dx%d fits but one to one differs from fit", dw, dh);
+		}
+	}
+	{
+		rdp_layout none = rdp_layout_make(0, 0, RDP_ZOOM_ONE, 0, 0);
+
+		CHECK(none.width == 0 && none.src_width == 0, "no desktop, a layout");
+	}
+}
+
+/* Viewport pixel x, y of the layout, by an independent reference: the desktop pixel, or its block's average. */
+static u16 ref_pixel(const rdp_layout *l, int x, int y)
+{
+	int x0;
+	int x1;
+	int y0;
+	int y1;
+	u32 r = 0;
+	u32 g = 0;
+	u32 b = 0;
+	u32 n;
+
+	if (!rdp_layout_scaled(l)) {
+		return t_desk[(l->src_y + y) * DESK_MAX_W + l->src_x + x];
+	}
+	x0 = x * l->src_width / l->width;
+	x1 = (x + 1) * l->src_width / l->width;
+	y0 = y * l->src_height / l->height;
+	y1 = (y + 1) * l->src_height / l->height;
+	n = (u32)((x1 - x0) * (y1 - y0));
+	for (int sy = y0; sy < y1; sy++) {
+		for (int sx = x0; sx < x1; sx++) {
+			u16 p = t_desk[sy * DESK_MAX_W + sx];
+
+			r += p >> 11;
+			g += (p >> 5) & 0x3F;
+			b += p & 0x1F;
+		}
+	}
+	return (u16)((((r * 2 + n) / (2 * n)) << 11) | (((g * 2 + n) / (2 * n)) << 5) | ((b * 2 + n) / (2 * n)));
+}
+
+/* The same pixel, allowing the box filter's rounding: its reciprocal 65536 / n is truncated, a channel one off. */
+static bool same_pixel(u16 got, u16 want, bool scaled)
+{
+	if (!scaled) {
+		return got == want;
+	}
+	return abs((got >> 11) - (want >> 11)) <= 1 && abs(((got >> 5) & 0x3F) - ((want >> 5) & 0x3F)) <= 1 &&
+		abs((got & 0x1F) - (want & 0x1F)) <= 1;
+}
+
+/* Every viewport pixel against ref_pixel(), outside the desktop black. Returns the wrong ones. */
+static u32 check_viewport(const char *what, int round)
+{
+	const rdp_layout *l = &t_scaler.layout;
+	u32 wrong = 0;
+
+	for (int y = 0; y < H; y++) {
+		for (int x = 0; x < W; x++) {
+			bool inside = x >= l->x && x < l->x + l->width && y >= l->y && y < l->y + l->height;
+			u16 want = inside ? ref_pixel(l, x - l->x, y - l->y) : 0;
+
+			if (!same_pixel(t_viewport[y * W + x], want, inside && rdp_layout_scaled(l)) && wrong++ == 0) {
+				CHECK(false, "%s (%d): viewport %d,%d is %04X, want %04X", what, round, x, y, t_viewport[y * W + x],
+					want);
+			}
+		}
+	}
+	return wrong;
+}
+
+/*
+ * The scaler against the desktop: the whole of it laid out in every
+ * layout, then random updates, each copied as it is painted. Every pixel
+ * the update changed is in the changed region.
+ */
+static void test_scaler(void)
+{
+	static u16 before[W * H];
+
+	for (size_t li = 0; li < LAYOUTS; li++) {
+		const layout *l = &s_layouts[li];
+		u32 wrong = 0;
+
+		for (int pan = 0; pan < (l->zoom == RDP_ZOOM_ONE ? 6 : 1); pan++) {
+			t_desk_w = l->width;
+			t_desk_h = l->height;
+			for (size_t i = 0; i < DESK_MAX_W * DESK_MAX_H; i++) {
+				t_desk[i] = (u16)rnd(65536);
+			}
+			memset(&t_scaler.layout, 0, sizeof(t_scaler.layout));
+			relayout(l->zoom, (int)rnd(l->width), (int)rnd(l->height));
+			wrong += check_viewport(l->name, -1);
+
+			for (int round = 0; round < 60 && wrong == 0; round++) {
+				int x = (int)rnd(l->width) - 8;
+				int y = (int)rnd(l->height) - 8;
+				int w = 1 + (int)rnd(rnd(4) == 0 ? l->width : 40);
+				int h = 1 + (int)rnd(rnd(4) == 0 ? l->height : 30);
+
+				memcpy(before, t_viewport, sizeof(before));
+				rdp_region_clear(&t_changed);
+				paint(x, y, x + w, y + h, (u16)rnd(65536), true);
+				wrong += check_viewport(l->name, round);
+				for (int vy = 0; vy < H; vy++) {
+					for (int vx = 0; vx < W; vx++) {
+						bool changed = t_viewport[vy * W + vx] != before[vy * W + vx];
+
+						if (changed && !rdp_region_contains(&t_changed, vx, vy) && wrong++ == 0) {
+							CHECK(false, "%s (%d): viewport %d,%d changed outside the region", l->name, round, vx, vy);
+						}
+					}
+				}
+			}
+		}
+		CHECK(wrong == 0, "%s: %u viewport pixels wrong", l->name, wrong);
+	}
+}
+
+/*
+ * One to one, the Circle Pad drives the pointer to each edge of the desktop
+ * in turn: the window follows it there, the pointer never leaves the
+ * screen, and away from the desktop's edges it stays the margin inside the
+ * window. The screen is exact after every frame. Y goes back to fit, and a
+ * host jump far away brings the window along.
+ */
+static void test_follow(void)
+{
+	static const struct {
+		s16 dx;
+		s16 dy;
+		const char *edge;
+	} moves[] = {
+		{ 155, 0, "right" },
+		{ 0, -155, "bottom" },
+		{ -155, 0, "left" },
+		{ 0, 155, "top" },
+		{ 155, -155, "bottom right" },
+	};
+
+	for (size_t li = 0; li < LAYOUTS; li++) {
+		const layout *l = &s_layouts[li];
+		u32 off = 0;
+		u32 lagging = 0;
+		u32 wrong = 0;
+		u32 requests;
+		int x;
+		int y;
+
+		if (l->zoom != RDP_ZOOM_ONE) {
+			continue;
+		}
+		start(l, RDP_RENDER_DIRTY);
+		/* Y centred the window on the pointer. */
+		CHECK(abs(ref_x(t_px) - t_scaler.layout.src_width / 2) <= 1 &&
+				abs(ref_y(t_py) - t_scaler.layout.src_height / 2) <= 1,
+			"%s: pointer at %d,%d on the screen after Y, not the middle", l->name, ref_x(t_px), ref_y(t_py));
+
+		for (size_t m = 0; m < sizeof(moves) / sizeof(moves[0]); m++) {
+			int want_x = moves[m].dx > 0 ? l->width - 1 : (moves[m].dx < 0 ? 0 : -1);
+			int want_y = moves[m].dy < 0 ? l->height - 1 : (moves[m].dy > 0 ? 0 : -1);
+
+			t_pad.dx = moves[m].dx;
+			t_pad.dy = moves[m].dy;
+			for (int f = 0; f < 400; f++) {
+				int sx;
+				int sy;
+
+				t_zoom_late = rnd(2) == 0;
+				frame(0, 0, 0);
+				t_zoom_late = false;
+				sx = ref_x(t_px);
+				sy = ref_y(t_py);
+				/* The window catches up a frame later: the pointer may be up to a frame's move into the margin. */
+				if (sx < 0 || sx >= W || sy < 0 || sy >= H) {
+					if (off++ == 0) {
+						CHECK(false, "%s, %s: pointer %d,%d off the screen at %d,%d", l->name, moves[m].edge, t_px,
+							t_py, sx, sy);
+					}
+				} else if ((t_scaler.layout.src_x > 0 && sx < 64 - 8) ||
+					(t_scaler.layout.src_x + t_scaler.layout.src_width < l->width && sx > W - 1 - 64 + 8) ||
+					(t_scaler.layout.src_y > 0 && sy < 40 - 8) ||
+					(t_scaler.layout.src_y + t_scaler.layout.src_height < l->height && sy > H - 1 - 40 + 8)) {
+					if (lagging++ == 0) {
+						CHECK(false, "%s, %s: pointer at %d,%d on the screen, in the margin but not followed",
+							l->name, moves[m].edge, sx, sy);
+					}
+				}
+				if (compare(&x, &y) != 0 && wrong++ == 0) {
+					CHECK(false, "%s, %s, frame %d: screen wrong at %d,%d", l->name, moves[m].edge, f, x, y);
+				}
+			}
+			CHECK((want_x < 0 || t_px == want_x) && (want_y < 0 || t_py == want_y),
+				"%s: the pointer did not reach the %s edge: %d,%d", l->name, moves[m].edge, t_px, t_py);
+			/* The desktop's edge is on the screen, and the pointer on it. */
+			CHECK((want_x != 0 || t_scaler.layout.src_x == 0) &&
+					(want_x != l->width - 1 || t_scaler.layout.src_x + t_scaler.layout.src_width == l->width) &&
+					(want_y != 0 || t_scaler.layout.src_y == 0) &&
+					(want_y != l->height - 1 || t_scaler.layout.src_y + t_scaler.layout.src_height == l->height),
+				"%s: the %s edge is not on the screen: window from %u,%u", l->name, moves[m].edge,
+				t_scaler.layout.src_x, t_scaler.layout.src_y);
+		}
+		CHECK(off == 0 && lagging == 0 && wrong == 0, "%s: %u frames off the screen, %u not followed, %u wrong",
+			l->name, off, lagging, wrong);
+
+		/* Still: no more requests. */
+		t_pad.dx = 0;
+		t_pad.dy = 0;
+		frame(0, 0, 0);
+		requests = t_zoom_requests;
+		for (int f = 0; f < 30; f++) {
+			frame(0, 0, 0);
+		}
+		CHECK(t_zoom_requests == requests, "%s: %u zoom requests while nothing moved", l->name,
+			t_zoom_requests - requests);
+
+		/* The host jumps the pointer to the far corner: the window goes with it. */
+		host_moves_pointer(l, l->width - 10, l->height - 10);
+		frame(0, 0, 0);
+		frame(0, 0, 0);
+		CHECK(ref_x(t_px) >= 0 && ref_x(t_px) < W && ref_y(t_py) >= 0 && ref_y(t_py) < H,
+			"%s: host jump to %d,%d not followed (%d,%d)", l->name, t_px, t_py, ref_x(t_px), ref_y(t_py));
+		CHECK(compare(&x, &y) == 0, "%s: screen wrong after the host jump at %d,%d", l->name, x, y);
+
+		/* Y: fit again, the whole desktop; moving the pointer asks for nothing more. */
+		set_zoom(RDP_ZOOM_FIT);
+		CHECK(!rdp_layout_cropped(&t_scaler.layout), "%s: Y did not go back to fit", l->name);
+		CHECK(compare(&x, &y) == 0, "%s: screen wrong after fit at %d,%d", l->name, x, y);
+		requests = t_zoom_requests;
+		t_pad.dx = -155;
+		for (int f = 0; f < 60; f++) {
+			frame(0, 0, 0);
+		}
+		t_pad.dx = 0;
+		CHECK(t_zoom_requests == requests, "%s: %u zoom requests in fit", l->name, t_zoom_requests - requests);
+		rdp_view_show(false);
+	}
+}
+
 /* Random desktop activity; the screen must be exactly right after every frame. */
 static void test_present(const layout *l, rdp_render_mode mode, int frames)
 {
@@ -624,11 +1071,11 @@ static void test_present(const layout *l, rdp_render_mode mode, int frames)
 		if (roll < 300) {
 			/* Updates: small (caret, text) to large (windows, scrolling). */
 			for (u32 n = 1 + rnd(4); n > 0; n--) {
-				int w = rnd(4) == 0 ? (int)rnd(W) : 1 + (int)rnd(24);
-				int h = rnd(4) == 0 ? (int)rnd(H) : 1 + (int)rnd(16);
+				int w = rnd(4) == 0 ? (int)rnd(l->width) : 1 + (int)rnd(24);
+				int h = rnd(4) == 0 ? (int)rnd(l->height) : 1 + (int)rnd(16);
 
-				x = (int)rnd(W) - 8;
-				y = (int)rnd(H) - 8;
+				x = (int)rnd(l->width) - 8;
+				y = (int)rnd(l->height) - 8;
 				paint(x, y, x + w, y + h, (u16)rnd(65536), rnd(2) == 0);
 			}
 		} else if (roll < 450) {
@@ -664,9 +1111,10 @@ static void test_present(const layout *l, rdp_render_mode mode, int frames)
 		} else if (roll < 640) {
 			/* Update and cursor in the same frame, over each other. */
 			host_moves_pointer(l, (int)rnd(l->width), (int)rnd(l->height));
-			x = l->view_x + block_of(t_px, l->width, l->view_width);
-			y = l->view_y + block_of(t_py, l->height, l->view_height);
-			paint(x - 4, y - 4, x + 6, y + 6, (u16)rnd(65536), false);
+			paint(t_px - 4, t_py - 4, t_px + 6, t_py + 6, (u16)rnd(65536), false);
+		} else if (roll < 643) {
+			/* Y: fit or one to one, applied by the backend before the next frame. */
+			down = KEY_Y;
 		}
 		if (roll >= 600 || roll < 520) {
 			if (rnd(3) == 0) {
@@ -675,9 +1123,11 @@ static void test_present(const layout *l, rdp_render_mode mode, int frames)
 			}
 		}
 
+		t_zoom_late = rnd(2) == 0;
 		frame(down, 0, 0);
+		t_zoom_late = false;
 		t_keyboard_scribbles = false;
-		wrong = compare(l, &x, &y);
+		wrong = compare(&x, &y);
 		if (wrong != 0 && wrong_frames++ < 3) {
 			CHECK(false, "%s, %s, frame %d: %u pixels wrong, first at %d,%d", l->name,
 				rdp_view_render_name(mode), f, wrong, x, y);
@@ -714,11 +1164,11 @@ static void test_check(void)
 	paint(300, 200, 310, 210, 0x07E0, false);
 	frame(0, 0, 0);
 	CHECK(t_stale_lines == 1, "stale rectangle reported %u times", t_stale_lines);
-	CHECK(compare(l, &x, &y) == 0, "stale rectangle not repaired (%d,%d)", x, y);
+	CHECK(compare(&x, &y) == 0, "stale rectangle not repaired (%d,%d)", x, y);
 
 	/* A cursor blended twice: what drawing it over itself would leave. */
-	cx = block_of(t_px, l->width, l->view_width);
-	cy = block_of(t_py, l->height, l->view_height);
+	cx = ref_x(t_px);
+	cy = ref_y(t_py);
 	for (int dy = 0; dy < t_cursor.height; dy++) {
 		for (int dx = 0; dx < t_cursor.width; dx++) {
 			u32 bgra = t_cursor.pixels[dy * RDP_POINTER_MAX + dx];
@@ -737,16 +1187,23 @@ static void test_check(void)
 		frame(0, 0, 0);
 	}
 	CHECK(t_cursor_lines == 1, "double-blended cursor reported %u times", t_cursor_lines);
-	CHECK(compare(l, &x, &y) == 0, "double-blended cursor not repaired (%d,%d)", x, y);
+	CHECK(compare(&x, &y) == 0, "double-blended cursor not repaired (%d,%d)", x, y);
 	rdp_view_show(false);
 }
 
-/* A one-pixel cursor lands on the screen pixel that shows the desktop pixel the pointer is on. */
+/*
+ * A one-pixel cursor lands on the screen pixel that shows the desktop pixel
+ * the pointer is on, and a click there goes to that desktop pixel. One to
+ * one, that pixel of the viewport is the desktop pixel itself, wherever the
+ * window has been panned to follow the pointer.
+ */
 static void test_pointer(void)
 {
-	for (size_t li = 0; li < sizeof(s_layouts) / sizeof(s_layouts[0]); li++) {
+	for (size_t li = 0; li < LAYOUTS; li++) {
 		const layout *l = &s_layouts[li];
 		u32 wrong = 0;
+		u32 shown = 0;
+		u32 clicked = 0;
 
 		start(l, RDP_RENDER_DIRTY);
 		memset(&t_cursor, 0, sizeof(t_cursor));
@@ -755,25 +1212,50 @@ static void test_pointer(void)
 		t_cursor.height = 1;
 		t_cursor.pixels[0] = 0xFF000000u; /* opaque black */
 		t_cursor_generation++;
-		memset(t_viewport, 0xFF, sizeof(t_viewport));
-		rdp_region_fill(&t_changed);
+		for (size_t i = 0; i < DESK_MAX_W * DESK_MAX_H; i++) {
+			t_desk[i] = (u16)(0x8000 | (i * 2654435761u >> 17)); /* never black */
+		}
+		repaint();
 		frame(0, 0, 0);
 
 		for (int p = 0; p < l->width; p++) {
 			int py = p * l->height / l->width;
-			int want_x = l->view_x + block_of(p, l->width, l->view_width);
-			int want_y = l->view_y + block_of(py, l->height, l->view_height);
+			int want_x;
+			int want_y;
 
 			host_moves_pointer(l, p, py);
+			/* The view asks for the pan in this frame; the backend draws it before the next. */
 			frame(0, 0, 0);
+			frame(KEY_A, KEY_A, 0);
+			frame(0, 0, KEY_A);
+			want_x = ref_x(p);
+			want_y = ref_y(py);
+			if (want_x < 0 || want_x >= W || want_y < 0 || want_y >= H) {
+				if (shown++ == 0) {
+					CHECK(false, "%s: desktop %d,%d is not on the screen (%d,%d)", l->name, p, py, want_x, want_y);
+				}
+				continue;
+			}
 			if (t_fb[want_x * H + (H - 1 - want_y)] != 0x0000) {
 				if (wrong++ == 0) {
 					CHECK(false, "%s: desktop %d,%d is shown at %d,%d but the cursor is not there", l->name, p, py,
 						want_x, want_y);
 				}
 			}
+			if (l->zoom == RDP_ZOOM_ONE && t_viewport[want_y * W + want_x] != t_desk[py * DESK_MAX_W + p]) {
+				if (wrong++ == 0) {
+					CHECK(false, "%s: screen %d,%d does not show desktop %d,%d", l->name, want_x, want_y, p, py);
+				}
+			}
+			if (t_click_x != p || t_click_y != py) {
+				if (clicked++ == 0) {
+					CHECK(false, "%s: click at desktop %d,%d went to %d,%d", l->name, p, py, t_click_x, t_click_y);
+				}
+			}
 		}
 		CHECK(wrong == 0, "%s: cursor misplaced at %u of %u positions", l->name, wrong, l->width);
+		CHECK(shown == 0, "%s: pointer off the screen at %u of %u positions", l->name, shown, l->width);
+		CHECK(clicked == 0, "%s: clicks misplaced at %u of %u positions", l->name, clicked, l->width);
 		rdp_view_show(false);
 	}
 }
@@ -802,7 +1284,7 @@ static void workload(const char *name, int frames, void (*step)(int f))
 			step(f);
 			frame(0, 0, 0);
 		}
-		CHECK(compare(l, &x, &y) == 0, "workload %s, %s: screen wrong at %d,%d", name,
+		CHECK(compare(&x, &y) == 0, "workload %s, %s: screen wrong at %d,%d", name,
 			rdp_view_render_name((rdp_render_mode)mode), x, y);
 		rdp_view_report();
 		at = strstr(t_report[mode], "Kpx in");
@@ -879,8 +1361,17 @@ int main(void)
 
 	test_region();
 	fprintf(results, "region: %s\n", s_failures ? "FAIL" : "ok");
+	{
+		int before = s_failures;
 
-	for (size_t li = 0; li < sizeof(s_layouts) / sizeof(s_layouts[0]); li++) {
+		test_layout();
+		fprintf(results, "layout: %s\n", s_failures == before ? "ok" : "FAIL");
+		before = s_failures;
+		test_scaler();
+		fprintf(results, "scaler: %s\n", s_failures == before ? "ok" : "FAIL");
+	}
+
+	for (size_t li = 0; li < LAYOUTS; li++) {
 		for (int mode = 0; mode < RDP_RENDER_COUNT; mode++) {
 			int before = s_failures;
 
@@ -901,6 +1392,9 @@ int main(void)
 		before = s_failures;
 		test_pointer();
 		fprintf(results, "pointer: %s\n", s_failures == before ? "ok" : "FAIL");
+		before = s_failures;
+		test_follow();
+		fprintf(results, "follow: %s\n", s_failures == before ? "ok" : "FAIL");
 	}
 
 	fflush(results);

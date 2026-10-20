@@ -1,7 +1,8 @@
 /*
- * Classic graphics for the FreeRDP backend (T07, T08, T09): the capabilities
- * the client advertises, the GDI surface, the 400 x 240 viewport (the surface
- * scaled down to fit if it is larger) and the tiles of it that changed,
+ * Classic graphics for the FreeRDP backend (T07, T08, T09, T10): the
+ * capabilities the client advertises, the GDI surface, the 400 x 240
+ * viewport (the surface scaled down to fit if it is larger, or a window of
+ * it one to one: rdp/layout.h) and the tiles of it that changed,
  * pointer shapes, update counts, the bitmap cache trace, BMP snapshots, and
  * the timings of each step.
  *
@@ -10,8 +11,9 @@
  * and pointer position readers and rdp_graphics_input_dropped() may run on
  * any thread. Everything else, including every FreeRDP callback, runs on
  * the connection thread, which alone touches the surface. s_lock guards
- * s_status, the snapshot request, the viewport and its changed region, and
- * the pointer shape and position the main thread reads.
+ * s_status, the snapshot request, the viewport, its layout, the zoom asked
+ * for and the changed region, and the pointer shape and position the main
+ * thread reads.
  */
 #include <stdio.h>
 #include <string.h>
@@ -19,6 +21,7 @@
 /* <3ds.h> (through diag.h) must come before WinPR: see docs/winpr-3ds.md. */
 #include "diag/diag.h"
 #include "rdp_graphics.h"
+#include "rdp_input.h"
 
 #include <winpr/synch.h>
 #include <freerdp/codec/color.h>
@@ -67,30 +70,22 @@ static stats_set s_secondary;
 static stats_set s_surface;
 static stats_set s_bitmap;
 
-/*
- * The surface as the top screen shows it, RGB565 like the 3DS framebuffer:
- * one to one if it fits, otherwise scaled down to fit and centred.
- */
-static u16 s_viewport[RDP_VIEWPORT_WIDTH * RDP_VIEWPORT_HEIGHT];
+_Static_assert(RDP_VIEWPORT_WIDTH == RDP_REGION_WIDTH && RDP_VIEWPORT_HEIGHT == RDP_REGION_HEIGHT,
+	"rdp/layout.h copies into a viewport of the region's size");
 
 /*
- * Fit (T08): output column x of the scaled desktop averages surface columns
- * s_cols[x] to s_cols[x + 1] - 1, rows likewise; a box filter over whole
- * pixels, so a 1.5x scale alternates 1 and 2 pixel spans. s_recip[n] is
- * 65536 / n for averaging n pixels without a division (the ARM11 has no
- * divide instruction).
+ * The surface as the top screen shows it, RGB565 like the 3DS framebuffer:
+ * one to one if it fits, otherwise scaled down to fit and centred, or a
+ * window of it one to one (T10). s_scaler holds the layout and its tables.
  */
-#define RECIP_MAX 256
-static bool s_scaled;
-static u16 s_scale_w;   /* surface size the tables are for */
-static u16 s_scale_h;
-static u16 s_out_x;     /* the scaled desktop in the viewport */
-static u16 s_out_y;
-static u16 s_out_w;
-static u16 s_out_h;
-static u16 s_cols[RDP_VIEWPORT_WIDTH + 1];
-static u16 s_rows[RDP_VIEWPORT_HEIGHT + 1];
-static u32 s_recip[RECIP_MAX];
+static u16 s_viewport[RDP_VIEWPORT_WIDTH * RDP_VIEWPORT_HEIGHT];
+static rdp_scaler s_scaler;
+
+/* The zoom the view asked for (T10); s_zoom_pending until the viewport is redrawn for it. */
+static rdp_zoom s_zoom;
+static int s_pan_x;
+static int s_pan_y;
+static bool s_zoom_pending;
 /* The tiles that changed since the main thread last took the viewport (T09). */
 static rdp_region s_changed;
 
@@ -144,7 +139,12 @@ void rdp_graphics_reset(void)
 	memset(&s_status, 0, sizeof(s_status));
 	s_snapshot_requested = false;
 	memset(s_viewport, 0, sizeof(s_viewport));
+	memset(&s_scaler.layout, 0, sizeof(s_scaler.layout));
 	rdp_region_clear(&s_changed);
+	s_zoom = RDP_ZOOM_FIT;
+	s_pan_x = 0;
+	s_pan_y = 0;
+	s_zoom_pending = false;
 	s_pointer_width = 0;
 	s_pointer_height = 0;
 	s_pointer_kind = RDP_CURSOR_DEFAULT;
@@ -414,130 +414,23 @@ static void add_changed(INT32 x0, INT32 y0, INT32 x1, INT32 y1)
 }
 
 /*
- * Lay the surface out in the viewport: one to one at the top left if it
- * fits, otherwise scaled down by the same factor both ways until it fits,
- * and centred. Caller holds s_lock; the viewport is cleared, and the caller
- * repaints it whole.
+ * Lay the surface out in the viewport for the zoom asked for (rdp/layout.h).
+ * Caller holds s_lock; the viewport is cleared, and the caller repaints it
+ * whole.
  */
 static void setup_view(const rdpGdi *gdi)
 {
-	u32 w = (u32)gdi->width;
-	u32 h = (u32)gdi->height;
+	rdp_layout layout = rdp_layout_make(gdi->width, gdi->height, s_zoom, s_pan_x, s_pan_y);
 
-	s_scale_w = (u16)w;
-	s_scale_h = (u16)h;
-	s_scaled = w > RDP_VIEWPORT_WIDTH || h > RDP_VIEWPORT_HEIGHT;
-	if (!s_scaled) {
-		s_out_w = (u16)w;
-		s_out_h = (u16)h;
-	} else if (w * RDP_VIEWPORT_HEIGHT >= h * RDP_VIEWPORT_WIDTH) {
-		s_out_w = RDP_VIEWPORT_WIDTH;
-		s_out_h = (u16)((h * RDP_VIEWPORT_WIDTH + w / 2) / w);
-	} else {
-		s_out_h = RDP_VIEWPORT_HEIGHT;
-		s_out_w = (u16)((w * RDP_VIEWPORT_HEIGHT + h / 2) / h);
-	}
-	s_out_w = s_out_w ? s_out_w : 1;
-	s_out_h = s_out_h ? s_out_h : 1;
-	s_out_x = s_scaled ? (u16)((RDP_VIEWPORT_WIDTH - s_out_w) / 2) : 0;
-	s_out_y = s_scaled ? (u16)((RDP_VIEWPORT_HEIGHT - s_out_h) / 2) : 0;
-
-	for (u32 x = 0; x <= s_out_w; x++) {
-		s_cols[x] = (u16)(x * w / s_out_w);
-	}
-	for (u32 y = 0; y <= s_out_h; y++) {
-		s_rows[y] = (u16)(y * h / s_out_h);
-	}
-	for (u32 n = 1; n < RECIP_MAX; n++) {
-		s_recip[n] = 65536 / n;
-	}
-
+	rdp_scaler_setup(&s_scaler, &layout);
 	memset(s_viewport, 0, sizeof(s_viewport));
-	s_status.view_x = s_out_x;
-	s_status.view_y = s_out_y;
-	s_status.view_width = s_out_w;
-	s_status.view_height = s_out_h;
-}
-
-/* Average each output pixel's block of surface pixels, per RGB565 channel. Caller holds s_lock. */
-static void scale_block(const rdpGdi *gdi, u32 x0, u32 y0, u32 x1, u32 y1)
-{
-	for (u32 y = y0; y < y1; y++) {
-		u32 top = s_rows[y];
-		u32 bottom = s_rows[y + 1];
-		u16 *dst = &s_viewport[(size_t)(s_out_y + y) * RDP_VIEWPORT_WIDTH + s_out_x + x0];
-
-		for (u32 x = x0; x < x1; x++) {
-			u32 left = s_cols[x];
-			u32 right = s_cols[x + 1];
-			u32 n = (right - left) * (bottom - top);
-			u32 r = 0;
-			u32 g = 0;
-			u32 b = 0;
-			u32 m;
-
-			for (u32 sy = top; sy < bottom; sy++) {
-				const u16 *src = (const u16 *)(gdi->primary_buffer + (size_t)sy * gdi->stride) + left;
-
-				for (u32 sx = left; sx < right; sx++) {
-					u32 p = *src++;
-
-					r += p >> 11;
-					g += (p >> 5) & 0x3F;
-					b += p & 0x1F;
-				}
-			}
-			m = s_recip[n < RECIP_MAX ? n : RECIP_MAX - 1];
-			*dst++ = (u16)((((r * m + 0x8000) >> 16) << 11) | (((g * m + 0x8000) >> 16) << 5) |
-				((b * m + 0x8000) >> 16));
-		}
-	}
-}
-
-/* A painted rectangle of a larger surface: the output pixels whose blocks it touches. Caller holds s_lock. */
-static bool scale_to_viewport(const rdpGdi *gdi, INT32 x, INT32 y, INT32 w, INT32 h)
-{
-	u32 x0 = (u32)x * s_out_w / s_scale_w;
-	u32 y0 = (u32)y * s_out_h / s_scale_h;
-	u32 x1 = ((u32)(x + w) * s_out_w + s_scale_w - 1) / s_scale_w;
-	u32 y1 = ((u32)(y + h) * s_out_h + s_scale_h - 1) / s_scale_h;
-
-	x1 = x1 > s_out_w ? s_out_w : x1;
-	y1 = y1 > s_out_h ? s_out_h : y1;
-	if (x0 >= x1 || y0 >= y1) {
-		return false;
-	}
-	scale_block(gdi, x0, y0, x1, y1);
-	add_changed((INT32)(s_out_x + x0), (INT32)(s_out_y + y0), (INT32)(s_out_x + x1), (INT32)(s_out_y + y1));
-	return true;
+	s_status.layout = layout;
 }
 
 /* Copy one painted rectangle, already clipped to the surface, into the viewport. Caller holds s_lock. */
 static bool copy_to_viewport(const rdpGdi *gdi, INT32 x, INT32 y, INT32 w, INT32 h)
 {
-	INT32 right = x + w;
-	INT32 bottom = y + h;
-
-	if (s_scaled) {
-		return scale_to_viewport(gdi, x, y, w, h);
-	}
-	if (right > RDP_VIEWPORT_WIDTH) {
-		right = RDP_VIEWPORT_WIDTH;
-	}
-	if (bottom > RDP_VIEWPORT_HEIGHT) {
-		bottom = RDP_VIEWPORT_HEIGHT;
-	}
-	if (x >= right || y >= bottom) {
-		return false;
-	}
-
-	for (INT32 row = y; row < bottom; row++) {
-		const BYTE *src = gdi->primary_buffer + (size_t)row * gdi->stride + (size_t)x * sizeof(u16);
-
-		memcpy(&s_viewport[(size_t)row * RDP_VIEWPORT_WIDTH + (size_t)x], src, (size_t)(right - x) * sizeof(u16));
-	}
-	add_changed(x, y, right, bottom);
-	return true;
+	return rdp_scaler_copy(&s_scaler, gdi->primary_buffer, gdi->stride, x, y, x + w, y + h, s_viewport, &s_changed);
 }
 
 static void time_add(rdp_timing *timing, u64 us)
@@ -653,9 +546,12 @@ static BOOL rdp_end_paint(rdpContext *context)
 static const char *view_text(void)
 {
 	static char text[64];
+	const rdp_layout *l = &s_scaler.layout;
 
-	if (s_scaled) {
-		snprintf(text, sizeof(text), "scaled to %ux%u at %u,%u to fit", s_out_w, s_out_h, s_out_x, s_out_y);
+	if (rdp_layout_scaled(l)) {
+		snprintf(text, sizeof(text), "scaled to %ux%u at %u,%u to fit", l->width, l->height, l->x, l->y);
+	} else if (rdp_layout_cropped(l)) {
+		snprintf(text, sizeof(text), "shown 1:1 from %u,%u", l->src_x, l->src_y);
 	} else {
 		snprintf(text, sizeof(text), "shown 1:1 at 0,0");
 	}
@@ -889,7 +785,7 @@ static BOOL rdp_pointer_set_position(rdpContext *context, UINT32 x, UINT32 y)
 
 /* --- Main thread readers ------------------------------------------------- */
 
-const u16 *rdp_viewport_acquire(rdp_region *changed, u32 *seq)
+const u16 *rdp_viewport_acquire(rdp_region *changed, u32 *seq, rdp_layout *layout)
 {
 	if (!s_lock_ready) {
 		return NULL;
@@ -898,8 +794,25 @@ const u16 *rdp_viewport_acquire(rdp_region *changed, u32 *seq)
 	lock();
 	*changed = s_changed;
 	*seq = s_status.viewport_seq;
+	*layout = s_scaler.layout;
 	rdp_region_clear(&s_changed);
 	return s_viewport;
+}
+
+void rdp_viewport_zoom(rdp_zoom zoom, int pan_x, int pan_y)
+{
+	if (!s_lock_ready) {
+		return;
+	}
+
+	lock();
+	s_zoom = zoom < RDP_ZOOM_COUNT ? zoom : RDP_ZOOM_FIT;
+	s_pan_x = pan_x;
+	s_pan_y = pan_y;
+	s_zoom_pending = true;
+	unlock();
+	/* The connection thread may be waiting for the host: wake it to redraw the viewport. */
+	rdp_input_wake();
 }
 
 void rdp_viewport_release(void)
@@ -1329,11 +1242,43 @@ static void snapshot(rdpContext *context, const char *why)
 		s_pointer_width == 0 ? "none" : (pointer ? "ok" : "FAIL"));
 }
 
+/*
+ * A zoom or pan the view asked for (T10): lay the viewport out again and
+ * fill it whole from the surface, between updates. A pan moves the window
+ * by a few pixels a frame; the whole screen is copied again for it.
+ */
+static void apply_zoom(rdpContext *context)
+{
+	rdpGdi *gdi = context->gdi;
+	rdp_layout layout;
+	u64 start;
+
+	lock();
+	if (!s_zoom_pending || !s_status.active || !surface_ready(gdi)) {
+		unlock();
+		return;
+	}
+	s_zoom_pending = false;
+	layout = rdp_layout_make(gdi->width, gdi->height, s_zoom, s_pan_x, s_pan_y);
+	if (rdp_layout_equal(&layout, &s_scaler.layout)) {
+		unlock();
+		return;
+	}
+	start = diag_now_us();
+	setup_view(gdi);
+	copy_to_viewport(gdi, 0, 0, gdi->width, gdi->height);
+	add_changed(0, 0, RDP_VIEWPORT_WIDTH, RDP_VIEWPORT_HEIGHT);
+	s_status.viewport_seq++;
+	time_add(&s_status.perf.zoom, diag_now_us() - start);
+	unlock();
+}
+
 void rdp_graphics_poll(rdpContext *context)
 {
 	bool requested;
 	u64 now = diag_now_ms();
 
+	apply_zoom(context);
 	if (s_status.active && now - s_perf_log_ms >= PERF_LOG_MS) {
 		s_perf_log_ms = now;
 		log_perf(false);
@@ -1391,6 +1336,9 @@ void rdp_graphics_finish(rdpContext *context)
 	log_timing("convert", &st.perf.convert);
 	log_timing("copy", &st.perf.copy);
 	log_timing("send", &st.perf.send);
+	if (st.perf.zoom.count != 0) {
+		log_timing("zoom", &st.perf.zoom);
+	}
 	diag_logf("rdp profile over %lu ms: rx %lu.%lu%% busy; decode %lu ms, convert %lu ms, copy %lu ms; "
 		  "%lu input sent, %lu refused, %lu dropped",
 		(unsigned long)st.perf.session_ms, (unsigned long)(share(st.perf.rx.total_us, st.perf.session_ms) / 10),
