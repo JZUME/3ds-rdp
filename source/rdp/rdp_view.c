@@ -1,8 +1,8 @@
 /*
- * Desktop view (T08, T09, T10): presents the session's 400 x 240 viewport on
- * the top screen with the remote cursor over it, turns the 3DS buttons into
- * RDP pointer and keyboard input, and shows the session panel on the bottom
- * screen. Main thread only.
+ * Desktop view (T08, T09, T10, T11): presents the session's 400 x 240
+ * viewport on the top screen with the remote cursor over it, turns the 3DS
+ * buttons and the lower-screen pointer tabs into RDP pointer and keyboard
+ * input, and shows the session panel on the bottom screen. Main thread only.
  *
  * The viewport holds the whole desktop, scaled down to fit if it is larger
  * than the screen, or one to one a window of it as large as the screen
@@ -59,6 +59,9 @@
 #define FOLLOW_MARGIN_X 64
 #define FOLLOW_MARGIN_Y 40
 
+/* Touch (T11), one to one: how far one step at the screen's edge moves the window, in desktop pixels. */
+#define TOUCH_SCROLL_STEP 6
+
 /* Typed text, in characters (two input events each). */
 #define TEXT_MAX 128
 
@@ -99,11 +102,19 @@ static aptHookCookie s_apt_cookie;
 static bool s_cursor_dirty;
 static bool s_bad_screen_logged;
 
-/* Pointer position in desktop pixels (-1 until the desktop size is known), and its 1/256 pixel remainders. */
+/*
+ * Pointer position in desktop pixels (-1 until the desktop size is known),
+ * and the 1/256 pixel remainders of the Circle Pad's and the trackpad's
+ * moves (T11). s_touched: the stylus put it under itself (the Touch tab),
+ * so one to one the window follows it with no margin, to keep it there.
+ */
 static int s_px;
 static int s_py;
 static int s_fx;
 static int s_fy;
+static int s_tfx;
+static int s_tfy;
+static bool s_touched;
 static u32 s_position_generation;
 
 /* The desktop and where the viewport shows it: the layout the screen was last drawn with (T10). */
@@ -130,8 +141,13 @@ static u16 s_cursor_rgb[RDP_POINTER_MAX * RDP_POINTER_MAX];
 static u8 s_cursor_alpha[RDP_POINTER_MAX * RDP_POINTER_MAX];
 static rect s_cursor_drawn;
 
+/* Buttons down on the host, and what holds them: A and B at the last frame, or the stylus (T11). */
 static bool s_left;
 static bool s_right;
+static bool s_pad_left;
+static bool s_pad_right;
+static bool s_touch_left;
+static bool s_touch_right;
 static bool s_key_held[RDP_KEY_COUNT];
 static u64 s_key_next_ms[RDP_KEY_COUNT];
 static u64 s_wheel_next_ms;
@@ -561,6 +577,8 @@ static void present(void)
 			blit(fb, viewport, &s_rects[i]);
 		}
 	}
+	/* The Touch tab's copy of the screen (T11), from the same rectangles. */
+	ui_touch_mirror(viewport, s_rects, count);
 	if (!check) {
 		rdp_viewport_release();
 	}
@@ -663,45 +681,58 @@ static int pad_speed(int value)
 	return value < 0 ? -magnitude : magnitude;
 }
 
-/*
- * Circle Pad: relative motion with a squared response, so small tilts give
- * single desktop pixels. The speed is scaled with the desktop shown, so the
- * cursor crosses the screen in the same time whatever the desktop size and
- * zoom; one to one, a desktop pixel is a screen pixel.
- */
-static void move_pointer(void)
+/* The pointer to desktop pixel (x, y), kept on the desktop; the host is told if it moved. */
+static void move_to(int x, int y)
 {
-	circlePosition pad;
-	int x;
-	int y;
-
-	if (s_layout.width == 0 || s_layout.height == 0) {
-		return;
-	}
-	hidCircleRead(&pad);
-	s_fx += pad_speed(pad.dx) * s_layout.src_width / s_layout.width;
-	s_fy -= pad_speed(pad.dy) * s_layout.src_height / s_layout.height;
-	if (s_fx == 0 && s_fy == 0) {
-		return;
-	}
-
-	x = s_px + s_fx / 256;
-	y = s_py + s_fy / 256;
-	s_fx %= 256;
-	s_fy %= 256;
 	x = x < 0 ? 0 : (x >= s_layout.desk_width ? s_layout.desk_width - 1 : x);
 	y = y < 0 ? 0 : (y >= s_layout.desk_height ? s_layout.desk_height - 1 : y);
-	if (pad_speed(pad.dx) == 0) {
-		s_fx = 0;
-	}
-	if (pad_speed(pad.dy) == 0) {
-		s_fy = 0;
-	}
 	if (x != s_px || y != s_py) {
 		s_px = x;
 		s_py = y;
 		s_cursor_dirty = true;
 		rdp_input_move((u16)s_px, (u16)s_py);
+	}
+}
+
+/*
+ * Add a move of dx, dy screen pixels in 1/256 pixel to the remainders *fx,
+ * *fy and move the pointer by the whole desktop pixels in them. The move is
+ * scaled with the desktop shown, so the cursor crosses the screen in the
+ * same time whatever the desktop size and zoom; one to one, a desktop pixel
+ * is a screen pixel.
+ */
+static void move_by(int dx, int dy, int *fx, int *fy)
+{
+	if (s_layout.width == 0 || s_layout.height == 0) {
+		return;
+	}
+	*fx += dx * s_layout.src_width / s_layout.width;
+	*fy += dy * s_layout.src_height / s_layout.height;
+	if (*fx / 256 == 0 && *fy / 256 == 0) {
+		return;
+	}
+	s_touched = false;
+	move_to(s_px + *fx / 256, s_py + *fy / 256);
+	*fx %= 256;
+	*fy %= 256;
+}
+
+/* Circle Pad: relative motion with a squared response, so small tilts give single desktop pixels. */
+static void move_pointer(void)
+{
+	circlePosition pad;
+	int dx;
+	int dy;
+
+	hidCircleRead(&pad);
+	dx = pad_speed(pad.dx);
+	dy = -pad_speed(pad.dy);
+	move_by(dx, dy, &s_fx, &s_fy);
+	if (dx == 0) {
+		s_fx = 0;
+	}
+	if (dy == 0) {
+		s_fy = 0;
 	}
 }
 
@@ -724,18 +755,24 @@ static int follow(int pan, int p, int window, int desk, int margin, bool centre)
 	return pan > 0 ? pan : 0;
 }
 
-/* Keep the pointer in view one to one, and tell the backend what to show when that changes. */
+/*
+ * Keep the pointer in view one to one, and tell the backend what to show
+ * when that changes. A pointer the stylus put under itself is already in
+ * view: moving the window by a margin would take it from under the stylus.
+ */
 static void follow_pointer(void)
 {
 	int desk_w = s_layout.desk_width;
 	int desk_h = s_layout.desk_height;
+	int margin_x = s_touched ? 0 : FOLLOW_MARGIN_X;
+	int margin_y = s_touched ? 0 : FOLLOW_MARGIN_Y;
 
 	if (desk_w == 0 || desk_h == 0 || s_px < 0 || s_py < 0) {
 		return;
 	}
 	if (s_zoom == RDP_ZOOM_ONE) {
-		s_pan_x = follow(s_pan_x, s_px, desk_w < SCREEN_W ? desk_w : SCREEN_W, desk_w, FOLLOW_MARGIN_X, s_centre);
-		s_pan_y = follow(s_pan_y, s_py, desk_h < SCREEN_H ? desk_h : SCREEN_H, desk_h, FOLLOW_MARGIN_Y, s_centre);
+		s_pan_x = follow(s_pan_x, s_px, desk_w < SCREEN_W ? desk_w : SCREEN_W, desk_w, margin_x, s_centre);
+		s_pan_y = follow(s_pan_y, s_py, desk_h < SCREEN_H ? desk_h : SCREEN_H, desk_h, margin_y, s_centre);
 	}
 	s_centre = false;
 	if (s_zoom_sent && s_zoom == s_sent_zoom &&
@@ -776,10 +813,20 @@ static void button(rdp_button which, bool *held, bool down)
 	}
 }
 
+/* A button is down while A or B, or the stylus (T11), holds it. */
+static void update_buttons(void)
+{
+	button(RDP_BUTTON_LEFT, &s_left, s_pad_left || s_touch_left);
+	button(RDP_BUTTON_RIGHT, &s_right, s_pad_right || s_touch_right);
+}
+
 static void release_all(void)
 {
-	button(RDP_BUTTON_LEFT, &s_left, false);
-	button(RDP_BUTTON_RIGHT, &s_right, false);
+	s_pad_left = false;
+	s_pad_right = false;
+	s_touch_left = false;
+	s_touch_right = false;
+	update_buttons();
 	for (int key = 0; key < RDP_KEY_COUNT; key++) {
 		if (s_key_held[key]) {
 			s_key_held[key] = false;
@@ -847,9 +894,9 @@ static void type_text(void)
 	char text[TEXT_MAX * 4 + 1];
 	SwkbdButton pressed;
 
-	/* Unicode text is not typed with Shift or Ctrl held: the lower-screen keyboard lets go too. */
+	/* Unicode text is not typed with Shift or Ctrl held: the lower-screen keyboard and pointer let go too. */
 	release_all();
-	ui_keyboard_enable(false);
+	ui_input_enable(false);
 	memset(text, 0, sizeof(text));
 	swkbdInit(&kbd, SWKBD_TYPE_NORMAL, 2, TEXT_MAX);
 	swkbdSetHintText(&kbd, "Text to type on the remote desktop");
@@ -866,7 +913,7 @@ static void type_text(void)
 	/* The keyboard applet drew over both screens. */
 	s_full = true;
 	s_cursor_dirty = true;
-	ui_keyboard_enable(true);
+	ui_input_enable(true);
 	ui_redraw();
 	rdp_view_panel(NULL, true);
 }
@@ -889,7 +936,7 @@ void rdp_view_reset(void)
 		s_apt_hooked = true;
 	}
 	s_shown = false;
-	ui_keyboard_enable(false);
+	ui_input_enable(false);
 	s_resumed = false;
 	s_px = -1;
 	s_py = -1;
@@ -901,12 +948,19 @@ void rdp_view_reset(void)
 	s_zoom_sent = false;
 	s_fx = 0;
 	s_fy = 0;
+	s_tfx = 0;
+	s_tfy = 0;
+	s_touched = false;
 	s_position_generation = 0;
 	s_cursor_generation = 0;
 	memset(&s_cursor, 0, sizeof(s_cursor));
 	memset(&s_cursor_drawn, 0, sizeof(s_cursor_drawn));
 	s_left = false;
 	s_right = false;
+	s_pad_left = false;
+	s_pad_right = false;
+	s_touch_left = false;
+	s_touch_right = false;
 	memset(s_key_held, 0, sizeof(s_key_held));
 	s_presented_seq = 0;
 	s_marker_done = 0;
@@ -937,8 +991,8 @@ void rdp_view_show(bool shown)
 		return;
 	}
 	s_shown = shown;
-	/* The lower-screen keyboard types only on a desktop that is shown. */
-	ui_keyboard_enable(shown);
+	/* The lower-screen keyboard and pointer work only on a desktop that is shown. */
+	ui_input_enable(shown);
 	if (shown) {
 		s_full = true;
 		s_cursor_dirty = true;
@@ -1023,8 +1077,9 @@ void rdp_view_frame(const rdp_status *st, u32 down, u32 held, u32 up)
 			toggle_zoom();
 		}
 		move_pointer();
-		button(RDP_BUTTON_LEFT, &s_left, (held & KEY_A) != 0);
-		button(RDP_BUTTON_RIGHT, &s_right, (held & KEY_B) != 0);
+		s_pad_left = (held & KEY_A) != 0;
+		s_pad_right = (held & KEY_B) != 0;
+		update_buttons();
 		wheel(down, held, now);
 		arrow_keys(down, held, up, now);
 	}
@@ -1037,6 +1092,76 @@ void rdp_view_frame(const rdp_status *st, u32 down, u32 held, u32 up)
 		s_log_ms = now;
 		log_present(false);
 	}
+}
+
+/* --- Lower-screen pointer (T11) ------------------------------------------ */
+
+void rdp_touch_move(int dx, int dy)
+{
+	if (s_shown && s_px >= 0) {
+		move_by(dx, dy, &s_tfx, &s_tfy);
+	}
+}
+
+/*
+ * The desktop pixel the screen shows at (x, y), in the layout the screen
+ * was last drawn with: what the stylus is over on the Touch tab's copy.
+ */
+void rdp_touch_point(int x, int y)
+{
+	if (!s_shown || s_px < 0 || s_layout.width == 0) {
+		return;
+	}
+	s_touched = true;
+	move_to(rdp_layout_desk_x(&s_layout, x), rdp_layout_desk_y(&s_layout, y));
+}
+
+/*
+ * The window moves now; the pointer, still in the old window, stays in the
+ * new one by a step at most, so following (no margin, s_touched) leaves the
+ * window where this put it. rdp_touch_point() then maps the stylus through
+ * the new layout once it is drawn.
+ */
+bool rdp_touch_scroll(int dir_x, int dir_y)
+{
+	int desk_w = s_layout.desk_width;
+	int desk_h = s_layout.desk_height;
+	int x = s_pan_x + dir_x * TOUCH_SCROLL_STEP;
+	int y = s_pan_y + dir_y * TOUCH_SCROLL_STEP;
+
+	if (!s_shown || s_zoom != RDP_ZOOM_ONE || desk_w == 0 || desk_h == 0) {
+		return false;
+	}
+	x = x < desk_w - SCREEN_W ? x : desk_w - SCREEN_W;
+	y = y < desk_h - SCREEN_H ? y : desk_h - SCREEN_H;
+	x = x > 0 ? x : 0;
+	y = y > 0 ? y : 0;
+	if (x == s_pan_x && y == s_pan_y) {
+		return false;
+	}
+	s_pan_x = x;
+	s_pan_y = y;
+	return true;
+}
+
+void rdp_touch_button(rdp_button which, bool down)
+{
+	if (down && !s_shown) {
+		return;
+	}
+	*(which == RDP_BUTTON_RIGHT ? &s_touch_right : &s_touch_left) = down;
+	update_buttons();
+}
+
+void rdp_touch_click(rdp_button which)
+{
+	bool *held = which == RDP_BUTTON_RIGHT ? &s_right : &s_left;
+
+	if (!s_shown || s_px < 0 || *held) {
+		return;
+	}
+	button(which, held, true);
+	button(which, held, false);
 }
 
 static void panel_row(int y, const char *fmt, ...) __attribute__((format(printf, 2, 3)));

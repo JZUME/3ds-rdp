@@ -7,6 +7,8 @@
 
 ## Tabs
 
+Since T11 the tab bar has four tabs, **Keys** (this keyboard, renamed to fit), **Pad**, **Touch** and **Logs**, and shows the modifiers as initials when their names do not fit: see [touch-3ds.md](touch-3ds.md).
+
 | Tab | Shows | Notes |
 | --- | --- | --- |
 | **Keyboard** (default) | The keyboard | Keys reach the host only while the desktop is on the top screen; otherwise the tab bar says `no desktop` and the labels are grey. The **Fn**/**abc** page key still works |
@@ -78,7 +80,7 @@ The client tells the host its keyboard is US English (`KeyboardLayout` 0x0409, s
 
 | File | What |
 | --- | --- |
-| `source/ui/ui.c` | Tabs, touch dispatch, redraw; `ui_keyboard_enable()` and `ui_keyboard_used()` for `rdp_view.c` |
+| `source/ui/ui.c` | Tabs, touch dispatch, redraw; `ui_keyboard_enable()` (`ui_input_enable()` since T11) and `ui_keyboard_used()` for `rdp_view.c` |
 | `source/ui/ui_keyboard.c` | The two pages, the modifier states, key repeat and release |
 | `source/ui/ui_draw.c` | Rectangles and 8 × 8 text in the rotated lower framebuffer |
 | `source/platform/platform.c` | The tab bar's rows above the console windows; the off-screen console buffer |

@@ -2,9 +2,10 @@
 #define RDP_RDP_VIEW_H
 
 /*
- * Desktop view (T08, T09, T10): the session's viewport on the top screen,
- * the 3DS buttons as pointer and keyboard input, and the session panel on
- * the bottom screen. Main thread only; rdp_probe.c drives it.
+ * Desktop view (T08, T09, T10, T11): the session's viewport on the top
+ * screen, the 3DS buttons and the lower-screen pointer (rdp_touch_*() in
+ * rdp/rdp.h) as pointer and keyboard input, and the session panel on the
+ * bottom screen. Main thread only; rdp_probe.c drives it.
  */
 
 #include "rdp/rdp.h"
