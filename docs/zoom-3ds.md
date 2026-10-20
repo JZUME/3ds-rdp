@@ -54,7 +54,7 @@ The pointer is in desktop pixels, as since T08. A click, a wheel notch or a drag
 
 The view takes the layout with the viewport, under the viewport lock, and draws the cursor with it. The connection thread can apply a pan between the view's status read and its next frame: had the view used the layout from the status, the cursor would have been drawn one frame's pan away from the pixel it is over. The host test makes the pan land there half the time and checks every frame; a view that ignores the layout from the lock fails it ([below](#checks-on-linux)).
 
-T11's direct-touch mode will need the inverse, screen pixel to desktop pixel; at 1:1 that is `x + pan`, from the same layout.
+T11's direct-touch mode needs the inverse, screen pixel to desktop pixel; at 1:1 that is `x + pan`, from the same layout (`rdp_layout_desk_x()`, [touch-3ds.md](touch-3ds.md#coordinates)).
 
 ## Redrawing for a zoom or pan
 
@@ -157,4 +157,4 @@ Not yet run.
 
 - **Hardware run** for the figures above, and for whether the 64 × 40 margins feel right.
 - **In-between zoom levels** (1.5×, 2× of the 1200 × 720 desktop): not asked for. They would need resampling on every update and would be the case for the [GPU path](#display-path).
-- **Direct touch** at 1:1 (T11) maps a touch through the same layout.
+- **Direct touch** (T11) maps a touch through the same layout: done, [touch-3ds.md](touch-3ds.md).
