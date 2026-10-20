@@ -75,7 +75,7 @@ About 7 MB of that is the context itself (mostly the bulk compression contexts) 
 | **SELECT** | Switch to the status screen | Releases any button or key still held on the host |
 | **START** | Disconnect | |
 
-The host's input capability decides whether Unicode text works; Windows supports it. FreeRDP's shadow server does not implement it (the loopback check shows the events arriving and being ignored). A full keyboard with modifiers and scancodes is the T10–T12 lower-screen UI.
+The host's input capability decides whether Unicode text works; Windows supports it. FreeRDP's shadow server does not implement it (the loopback check shows the events arriving and being ignored). A full keyboard with modifiers and scancodes is the T10–T12 lower-screen UI; the keyboard is now in place ([T12](keyboard-3ds.md)).
 
 ### Threads
 

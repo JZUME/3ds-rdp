@@ -274,6 +274,12 @@ bool rdp_input_button(rdp_button button, bool down, u16 x, u16 y);
 /* One notch (120) up (positive) or down (negative) per step. */
 bool rdp_input_wheel(int steps, u16 x, u16 y);
 bool rdp_input_key(rdp_key key, bool down, bool repeat);
+/*
+ * Any key by its scancode (T12): scan code set 1, plus 0x100 for an
+ * extended key, as FreeRDP's RDP_SCANCODE_* values. It is the key's place
+ * on the keyboard: the character it makes is up to the host's layout.
+ */
+bool rdp_input_scancode(u16 scancode, bool down, bool repeat);
 /* UTF-8, sent as Unicode key events; '\n' is Enter. Returns the characters queued. */
 size_t rdp_input_text(const char *utf8);
 

@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <string.h>
 
 #include "platform/platform.h"
 
@@ -8,6 +9,9 @@ static PrintConsole s_bottom;
 static bool s_ready;
 static bool s_fast_cpu;
 static u32 s_flush_us;
+/* Where the bottom consoles print while the keyboard has the screen. */
+static u16 s_bottom_hidden[PLATFORM_BOTTOM_WIDTH * PLATFORM_BOTTOM_HEIGHT];
+static bool s_bottom_is_hidden;
 
 static u32 ticks_to_us(u64 ticks)
 {
@@ -23,11 +27,12 @@ bool platform_init(void)
 	gfxInitDefault();
 	consoleInit(GFX_TOP, &s_top);
 
-	/* Panel above, log below: each console scrolls only inside its own window. */
+	/* Tab bar, panel, log: each console scrolls only inside its own window. */
 	consoleInit(GFX_BOTTOM, &s_panel);
-	consoleSetWindow(&s_panel, 1, 1, PLATFORM_PANEL_COLS, PLATFORM_PANEL_ROWS + 1);
+	consoleSetWindow(&s_panel, 1, PLATFORM_TAB_ROWS + 1, PLATFORM_PANEL_COLS, PLATFORM_PANEL_ROWS + 1);
 	consoleInit(GFX_BOTTOM, &s_bottom);
-	consoleSetWindow(&s_bottom, 1, PLATFORM_PANEL_ROWS + 2, PLATFORM_PANEL_COLS, 30 - PLATFORM_PANEL_ROWS - 1);
+	consoleSetWindow(&s_bottom, 1, PLATFORM_TAB_ROWS + PLATFORM_PANEL_ROWS + 2, PLATFORM_PANEL_COLS,
+		30 - PLATFORM_TAB_ROWS - PLATFORM_PANEL_ROWS - 1);
 	/* Each consoleInit() clears the whole screen, so the rule goes in last. */
 	consoleSelect(&s_panel);
 	printf("\x1b[%d;1H%s", PLATFORM_PANEL_ROWS + 1, "----------------------------------------");
@@ -132,6 +137,38 @@ void platform_select_bottom(void)
 void platform_select_panel(void)
 {
 	consoleSelect(&s_panel);
+}
+
+u16 *platform_bottom_framebuffer(void)
+{
+	u16 width = 0;
+	u16 height = 0;
+	u16 *fb = (u16 *)gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, &width, &height);
+
+	if (fb == NULL || width != PLATFORM_BOTTOM_HEIGHT || height != PLATFORM_BOTTOM_WIDTH ||
+		gfxGetScreenFormat(GFX_BOTTOM) != GSP_RGB565_OES) {
+		return NULL;
+	}
+	return fb;
+}
+
+void platform_bottom_console_hidden(bool hidden)
+{
+	u16 *fb = platform_bottom_framebuffer();
+
+	if (hidden == s_bottom_is_hidden || fb == NULL) {
+		return;
+	}
+	s_bottom_is_hidden = hidden;
+	if (hidden) {
+		memcpy(s_bottom_hidden, fb, sizeof(s_bottom_hidden));
+		s_panel.frameBuffer = s_bottom_hidden;
+		s_bottom.frameBuffer = s_bottom_hidden;
+	} else {
+		memcpy(fb, s_bottom_hidden, sizeof(s_bottom_hidden));
+		s_panel.frameBuffer = fb;
+		s_bottom.frameBuffer = fb;
+	}
 }
 
 void platform_flush_screen(void)
