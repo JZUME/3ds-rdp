@@ -1,9 +1,10 @@
 /*
  * Host test of the desktop presentation (T09): builds the real
  * source/rdp/rdp_view.c and rdp_region.c on Linux against stand-ins for
- * libctru, diag, platform and the FreeRDP backend, then drives scripted
- * sessions and compares the framebuffer after every frame with what it must
- * show: the viewport, with the cursor drawn over it exactly once.
+ * libctru, diag, platform, the lower-screen UI and the FreeRDP backend,
+ * then drives scripted sessions and compares the framebuffer after every
+ * frame with what it must show: the viewport, with the cursor drawn over it
+ * exactly once.
  *
  *   region    rdp_region against a brute-force tile map
  *   present   random updates, cursor moves and shapes, keyboard and HOME
@@ -272,6 +273,20 @@ bool rdp_input_key(rdp_key key, bool down, bool repeat)
 size_t rdp_input_text(const char *utf8)
 {
 	return strlen(utf8);
+}
+
+/* The lower-screen keyboard (T12) is not under test here. */
+void ui_redraw(void)
+{
+}
+
+void ui_keyboard_enable(bool enabled)
+{
+	(void)enabled;
+}
+
+void ui_keyboard_used(void)
+{
 }
 
 /* --- Reference ----------------------------------------------------------- */
