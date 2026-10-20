@@ -2,7 +2,7 @@
 
 Native Homebrew RDP client for Nintendo 3DS. Direct connection to a stock Microsoft RDP host, including Network Level Authentication, is the project go/no-go condition. See [docs/technical-basis.md](docs/technical-basis.md).
 
-This repository currently contains the T01 bootstrap (a `devkitARM` / `libctru` application that builds a `.3dsx`, shows a top-screen status display and shuts down cleanly) and the T02 network harness: a TCP probe to a configurable host and port with stage-by-stage diagnostics logged to the SD card. The pinned upstream versions and the minimal FreeRDP/WinPR profile are recorded in [docs/freerdp-audit.md](docs/freerdp-audit.md) (T03). WinPR (FreeRDP's platform layer) and OpenSSL cross-build for the 3DS and link into a separate primitives test `.3dsx` (T04, [docs/winpr-3ds.md](docs/winpr-3ds.md)). The FreeRDP core now cross-builds too and links into the app, which can run an RDP probe through TCP, X.224 and TLS up to the NLA credential request (T05, [docs/freerdp-3ds.md](docs/freerdp-3ds.md)), and now through NLA with a typed user name and password into an RDP session (T06, [docs/nla-3ds.md](docs/nla-3ds.md)) that receives classic graphics updates into a bounded surface (T07, [docs/graphics-3ds.md](docs/graphics-3ds.md)), shows the desktop on the top screen and takes pointer and keyboard input from the 3DS buttons (T08, [docs/desktop-3ds.md](docs/desktop-3ds.md)). FreeRDP is not vendored: the build scripts fetch the pinned upstream and apply the patches in `ports/`.
+This repository currently contains the T01 bootstrap (a `devkitARM` / `libctru` application that builds a `.3dsx`, shows a top-screen status display and shuts down cleanly) and the T02 network harness: a TCP probe to a configurable host and port with stage-by-stage diagnostics logged to the SD card. The pinned upstream versions and the minimal FreeRDP/WinPR profile are recorded in [docs/freerdp-audit.md](docs/freerdp-audit.md) (T03). WinPR (FreeRDP's platform layer) and OpenSSL cross-build for the 3DS and link into a separate primitives test `.3dsx` (T04, [docs/winpr-3ds.md](docs/winpr-3ds.md)). The FreeRDP core now cross-builds too and links into the app, which can run an RDP probe through TCP, X.224 and TLS up to the NLA credential request (T05, [docs/freerdp-3ds.md](docs/freerdp-3ds.md)), and now through NLA with a typed user name and password into an RDP session (T06, [docs/nla-3ds.md](docs/nla-3ds.md)) that receives classic graphics updates into a bounded surface (T07, [docs/graphics-3ds.md](docs/graphics-3ds.md)), shows the desktop on the top screen and takes pointer and keyboard input from the 3DS buttons (T08, [docs/desktop-3ds.md](docs/desktop-3ds.md)), and updates the screen from dirty regions with a checked cursor path (T09, [docs/dirty-regions-3ds.md](docs/dirty-regions-3ds.md)). FreeRDP is not vendored: the build scripts fetch the pinned upstream and apply the patches in `ports/`.
 
 ## Prerequisites
 
@@ -44,6 +44,7 @@ That produces `3ds-rdp.3dsx` (and `3ds-rdp.elf` / `3ds-rdp.smdh`) in the reposit
 ```sh
 make clean              # remove build outputs
 make toolchain-info     # print compiler and dkp package versions
+make -C tests/view-host # host test of the desktop presentation (Linux, any C compiler)
 ```
 
 ### FreeRDP desktop reference build
@@ -88,10 +89,10 @@ When the first update arrives, the remote desktop fills the top screen and the b
 | D-pad | Arrow keys |
 | **X** | Type text on the system keyboard (a new line is Enter) |
 | **Y** | Save the decoded desktop as BMP files next to the log |
-| **SELECT** | Switch to the status screen (negotiated graphics, updates) and back |
+| **SELECT** | Switch to the status screen (negotiated graphics, updates) and back; there **X** switches how the screen is drawn: `dirty` (default), `check` (compares every pixel and logs stale ones), `box` (T08's way) or `full` |
 | **START** | Disconnect |
 
-FreeRDP's own log goes to `sdmc:/3ds/3ds-rdp/rdp-wlog.log`. See [docs/desktop-3ds.md](docs/desktop-3ds.md#hardware-test-procedure) for the test procedure and what is timed.
+FreeRDP's own log goes to `sdmc:/3ds/3ds-rdp/rdp-wlog.log`. See [docs/desktop-3ds.md](docs/desktop-3ds.md#hardware-test-procedure) for the test procedure and what is timed, and [docs/dirty-regions-3ds.md](docs/dirty-regions-3ds.md#hardware-test-procedure) for the graphical cases and the render modes.
 
 The T05 RDP probe has run on a New 3DS: it reaches TLS and the NLA credential request on both a Windows and a GNOME Remote Desktop host ([docs/freerdp-3ds.md](docs/freerdp-3ds.md#hardware-results)). That run also exercised the T02 TCP probe. The T04 WinPR test has run on a New 2DS XL. It passes every non-socket test with no growth over 20 rounds, and its socket tests still need a run with a reachable echo endpoint ([docs/winpr-3ds.md](docs/winpr-3ds.md#hardware-results)).
 
@@ -103,14 +104,17 @@ The T05 RDP probe has run on a New 3DS: it reaches TLS and the NLA credential re
 | `source/platform/` | 3DS services: init, input, sockets (including the bounded connect FreeRDP will reuse), shutdown |
 | `source/diag/` | Stage/timing/memory diagnostics log and the T02 TCP probe harness |
 | `source/graphics/` | Display / status rendering |
-| `source/rdp/` | FreeRDP client backend and the RDP probe (T05, T06), classic graphics (T07), the desktop view and input queue (T08); `rdp_stub.c` for builds without FreeRDP |
+| `source/rdp/` | FreeRDP client backend and the RDP probe (T05, T06), classic graphics (T07), the desktop view and input queue (T08), dirty regions (T09); `rdp_stub.c` for builds without FreeRDP |
 | `source/ui/` | Lower-screen keyboard and pointer (T10–T12) |
-| `docs/` | Technical basis, toolchain record, network harness notes, FreeRDP/WinPR audit, the WinPR 3DS port, the FreeRDP 3DS build, NLA, graphics, the interactive desktop and the milestone A decision record |
+| `docs/` | Technical basis, toolchain record, network harness notes, FreeRDP/WinPR audit, the WinPR 3DS port, the FreeRDP 3DS build, NLA, graphics, the interactive desktop, the milestone A decision record and dirty regions |
 | `cmake/` | Minimal FreeRDP/WinPR build profile (T03) and its 3DS overrides (T04, T05) |
 | `ports/` | 3DS port of upstream code: OpenSSL Configure target, WinPR patches and the WinPR 3DS platform module (T04), FreeRDP patches and link flags (T05) |
 | `tests/winpr-3ds/` | WinPR primitives test `.3dsx` (T04) |
+| `tests/view-host/` | Linux test of the desktop presentation, pixel for pixel, with ASan and UBSan (T09) |
 | `scripts/` | Toolchain report, host-side test endpoint, FreeRDP pins, the desktop reference build and the WinPR and FreeRDP 3DS cross-builds |
 
 ## Status
 
 Milestone A is port viability. The network/diagnostics harness (T02) is in place, the FreeRDP/WinPR audit and desktop reference build (T03) are recorded in [docs/freerdp-audit.md](docs/freerdp-audit.md), WinPR cross-builds for the 3DS with a primitives test (T04, [docs/winpr-3ds.md](docs/winpr-3ds.md)), and the FreeRDP core links into the app with an RDP probe that reaches NLA on Windows from a New 3DS (T05, [docs/freerdp-3ds.md](docs/freerdp-3ds.md)). On a New 3DS the client now authenticates to an unchanged NLA-required Windows host and reaches an active session repeatably, with a clean disconnect (T06, [docs/nla-3ds.md](docs/nla-3ds.md#hardware-results)). The client now asks for classic graphics only (bitmap updates, seven GDI orders, pointer shapes up to 96 × 96) and a 400 × 240 desktop, and paints the updates into a bounded RGB565 surface and a 400 × 240 viewport; on a New 3DS a Windows 11 host accepted 400 × 240 at 16 bpp and sent a real desktop update that the client decoded with no buffer errors, in about 14.6 MB of heap (T07, [docs/graphics-3ds.md](docs/graphics-3ds.md#hardware-results)). A second run with Task Manager redrawing gave the same result. The desktop is now drawn on the top screen with the remote cursor and driven by the 3DS buttons, with each stage of the graphics path and the input-to-screen latency timed (T08, [docs/desktop-3ds.md](docs/desktop-3ds.md)); desktops larger than the screen, up to 1200 × 720, are scaled to fit. On a New 3DS against Windows 11 it rendered the desktop and every control worked. **Milestone A passed**: direct, NLA-authenticated RDP on the 3DS is viable ([docs/decision-milestone-a.md](docs/decision-milestone-a.md)).
+
+Milestone B is a usable desktop. The screen is now updated from dirty regions (8 × 8 tiles cut to the exact bounds of what changed) instead of one box a frame, and two T08 cursor bugs are fixed: translucent pointer pixels were blended again whenever anything else changed, and a scaled desktop drew the cursor a pixel off. A check mode compares every pixel on the screen with the decoded desktop and logs anything stale; bitmap caching stays off until a logged trace shows it would pay (T09, [docs/dirty-regions-3ds.md](docs/dirty-regions-3ds.md)). On Linux the presentation is exact in every frame of every mode and layout tested, and copies up to 9 times fewer pixels than T08 when changes are apart. On a New 3DS against Windows 11, check mode compared the screen 3,625 times at 400 × 240 and 1200 × 720 and found nothing stale and no cursor artefacts; dirty regions cost about 25 times less per frame than redrawing everything (0.06 against 1.5 ms); bitmap data repeated only 9–16 %, so the cache stays off ([hardware results](docs/dirty-regions-3ds.md#hardware-results)). The HOME Menu is handled; closing the lid still ends the session, since the 3DS turns its Wi-Fi off in sleep.

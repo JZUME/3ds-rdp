@@ -1,16 +1,17 @@
 /*
- * Classic graphics for the FreeRDP backend (T07, T08): the capabilities the
- * client advertises, the GDI surface, the 400 x 240 viewport (the surface
- * scaled down to fit if it is larger), pointer shapes, update counts, BMP
- * snapshots, and the timings of each step.
+ * Classic graphics for the FreeRDP backend (T07, T08, T09): the capabilities
+ * the client advertises, the GDI surface, the 400 x 240 viewport (the surface
+ * scaled down to fit if it is larger) and the tiles of it that changed,
+ * pointer shapes, update counts, the bitmap cache trace, BMP snapshots, and
+ * the timings of each step.
  *
  * Threads: rdp_graphics_reset() runs on the main thread before a connection
  * starts. rdp_graphics_get(), rdp_request_snapshot(), the viewport, cursor
  * and pointer position readers and rdp_graphics_input_dropped() may run on
  * any thread. Everything else, including every FreeRDP callback, runs on
  * the connection thread, which alone touches the surface. s_lock guards
- * s_status, the snapshot request, the viewport and its changed rectangle,
- * and the pointer shape and position the main thread reads.
+ * s_status, the snapshot request, the viewport and its changed region, and
+ * the pointer shape and position the main thread reads.
  */
 #include <stdio.h>
 #include <string.h>
@@ -39,6 +40,13 @@
 
 /* A latency probe with no viewport update for this long is given up. */
 #define MARKER_TIMEOUT_US 3000000
+
+/*
+ * Bitmap cache trace (T09): a direct-mapped table of the hashes of recent
+ * bitmap rectangles, about as many entries as the first two bitmap cache
+ * cells FreeRDP offers by default (600 each). A power of two.
+ */
+#define BITMAP_TRACE_SLOTS 1024
 
 /* Update counters looked up by name once per session: the indices are FreeRDP's. */
 #define STATS_SET_MAX 64
@@ -83,8 +91,8 @@ static u16 s_out_h;
 static u16 s_cols[RDP_VIEWPORT_WIDTH + 1];
 static u16 s_rows[RDP_VIEWPORT_HEIGHT + 1];
 static u32 s_recip[RECIP_MAX];
-/* Bounding box of what changed since the main thread last took the viewport. */
-static rdp_rect s_changed;
+/* The tiles that changed since the main thread last took the viewport (T09). */
+static rdp_region s_changed;
 
 /* The current pointer shape, decoded to BGRA32. Zero size when hidden or the system default. */
 static u32 s_pointer[RDP_POINTER_MAX * RDP_POINTER_MAX];
@@ -105,6 +113,10 @@ static u64 s_convert_us;
 static rdp_perf s_perf_logged;
 static u32 s_frames_logged;
 static u64 s_perf_log_ms;
+
+/* Bitmap cache trace (T09); connection thread only, the counts are in s_status. */
+static pBitmapUpdate s_gdi_bitmap_update;
+static u32 s_bitmap_seen[BITMAP_TRACE_SLOTS];
 
 static u32 since(u64 start)
 {
@@ -132,7 +144,7 @@ void rdp_graphics_reset(void)
 	memset(&s_status, 0, sizeof(s_status));
 	s_snapshot_requested = false;
 	memset(s_viewport, 0, sizeof(s_viewport));
-	memset(&s_changed, 0, sizeof(s_changed));
+	rdp_region_clear(&s_changed);
 	s_pointer_width = 0;
 	s_pointer_height = 0;
 	s_pointer_kind = RDP_CURSOR_DEFAULT;
@@ -398,17 +410,7 @@ static bool surface_ready(const rdpGdi *gdi)
 
 static void add_changed(INT32 x0, INT32 y0, INT32 x1, INT32 y1)
 {
-	if (s_changed.x0 == s_changed.x1) {
-		s_changed.x0 = (u16)x0;
-		s_changed.y0 = (u16)y0;
-		s_changed.x1 = (u16)x1;
-		s_changed.y1 = (u16)y1;
-		return;
-	}
-	s_changed.x0 = x0 < s_changed.x0 ? (u16)x0 : s_changed.x0;
-	s_changed.y0 = y0 < s_changed.y0 ? (u16)y0 : s_changed.y0;
-	s_changed.x1 = x1 > s_changed.x1 ? (u16)x1 : s_changed.x1;
-	s_changed.y1 = y1 > s_changed.y1 ? (u16)y1 : s_changed.y1;
+	rdp_region_add(&s_changed, x0, y0, x1, y1);
 }
 
 /*
@@ -717,6 +719,65 @@ static BOOL rdp_desktop_resize(rdpContext *context)
 	return ensure_planar(context) ? TRUE : FALSE;
 }
 
+/* --- Bitmap cache trace (T09) -------------------------------------------- */
+
+/* FNV-1a over a rectangle's compressed data and its shape: equal hashes are taken to be equal bitmaps. */
+static u32 bitmap_hash(const BITMAP_DATA *bitmap)
+{
+	u32 hash = 2166136261u;
+	const u32 shape[] = { bitmap->width, bitmap->height, bitmap->bitsPerPixel, bitmap->compressed ? 1u : 0u };
+
+	for (size_t i = 0; i < sizeof(shape) / sizeof(shape[0]); i++) {
+		hash = (hash ^ shape[i]) * 16777619u;
+	}
+	for (u32 i = 0; i < bitmap->bitmapLength; i++) {
+		hash = (hash ^ bitmap->bitmapDataStream[i]) * 16777619u;
+	}
+	/* 0 marks an empty slot. */
+	return hash != 0 ? hash : 1;
+}
+
+/*
+ * Every bitmap update passes through here to the GDI. Each rectangle whose
+ * data matches one still in the table is a repeat: with a bitmap cache the
+ * host could have sent a MemBlt order of a few bytes instead. The table is
+ * small and direct-mapped, so this undercounts what a large cache would
+ * catch; it answers whether one is worth its memory, not what it would save
+ * exactly.
+ */
+static BOOL rdp_bitmap_update(rdpContext *context, const BITMAP_UPDATE *update)
+{
+	u32 bytes = 0;
+	u32 repeats = 0;
+	u32 repeat_bytes = 0;
+
+	for (u32 i = 0; i < update->number; i++) {
+		const BITMAP_DATA *bitmap = &update->rectangles[i];
+		u32 hash;
+		u32 *slot;
+
+		if (bitmap->bitmapDataStream == NULL) {
+			continue;
+		}
+		hash = bitmap_hash(bitmap);
+		slot = &s_bitmap_seen[hash & (BITMAP_TRACE_SLOTS - 1)];
+		bytes += bitmap->bitmapLength;
+		if (*slot == hash) {
+			repeats++;
+			repeat_bytes += bitmap->bitmapLength;
+		}
+		*slot = hash;
+	}
+
+	lock();
+	s_status.bitmap_rects += update->number;
+	s_status.bitmap_bytes += bytes;
+	s_status.bitmap_repeats += repeats;
+	s_status.bitmap_repeat_bytes += repeat_bytes;
+	unlock();
+	return s_gdi_bitmap_update != NULL ? s_gdi_bitmap_update(context, update) : TRUE;
+}
+
 /* --- Pointer shapes ------------------------------------------------------ */
 
 /* FreeRDP has copied the masks into the pointer; they are decoded when it is set. */
@@ -828,7 +889,7 @@ static BOOL rdp_pointer_set_position(rdpContext *context, UINT32 x, UINT32 y)
 
 /* --- Main thread readers ------------------------------------------------- */
 
-const u16 *rdp_viewport_acquire(rdp_rect *changed, u32 *seq)
+const u16 *rdp_viewport_acquire(rdp_region *changed, u32 *seq)
 {
 	if (!s_lock_ready) {
 		return NULL;
@@ -837,7 +898,7 @@ const u16 *rdp_viewport_acquire(rdp_rect *changed, u32 *seq)
 	lock();
 	*changed = s_changed;
 	*seq = s_status.viewport_seq;
-	memset(&s_changed, 0, sizeof(s_changed));
+	rdp_region_clear(&s_changed);
 	return s_viewport;
 }
 
@@ -1063,6 +1124,12 @@ bool rdp_graphics_start(freerdp *instance)
 	context->update->BeginPaint = rdp_begin_paint;
 	context->update->EndPaint = rdp_end_paint;
 	context->update->DesktopResize = rdp_desktop_resize;
+	/* gdi_init() has just set the GDI's own; never wrap the wrapper. */
+	if (context->update->BitmapUpdate != rdp_bitmap_update) {
+		s_gdi_bitmap_update = context->update->BitmapUpdate;
+		context->update->BitmapUpdate = rdp_bitmap_update;
+	}
+	memset(s_bitmap_seen, 0, sizeof(s_bitmap_seen));
 
 	memset(&pointer, 0, sizeof(pointer));
 	pointer.size = sizeof(pointer);
@@ -1312,6 +1379,10 @@ void rdp_graphics_finish(rdpContext *context)
 	diag_logf("rdp gfx: %lu rects, %lu outside the surface; %lu pointer shapes, %lu not decoded",
 		(unsigned long)st.rects, (unsigned long)st.rects_clipped, (unsigned long)st.pointer_shapes,
 		(unsigned long)st.pointer_errors);
+	diag_logf("rdp cache trace: %lu bitmap rects, %lu KB; %lu repeated a recent one (%lu KB, %lu%% of bytes)",
+		(unsigned long)st.bitmap_rects, (unsigned long)(st.bitmap_bytes / 1024), (unsigned long)st.bitmap_repeats,
+		(unsigned long)(st.bitmap_repeat_bytes / 1024),
+		(unsigned long)(st.bitmap_bytes ? (u64)st.bitmap_repeat_bytes * 100 / st.bitmap_bytes : 0));
 
 	log_perf(true);
 	rdp_graphics_get(&st);
