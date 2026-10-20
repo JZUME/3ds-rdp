@@ -1,6 +1,6 @@
 # Dirty regions and pointer correctness on 3DS (T09)
 
-**Status:** The top screen is now updated from **dirty regions** instead of one bounding box a frame: the viewport is tracked as a grid of 8 × 8 tiles plus the exact bounding box of what changed, and each frame copies the changed tiles as rectangles that do not overlap. A single change is copied exactly as T08 did; changes spread over the screen no longer drag everything between them along. Two cursor bugs in T08 are fixed: the cursor was **blended again over itself** whenever anything else on the screen changed (darkening the shadow and soft edges of Windows pointers), and on a scaled desktop it was drawn **one screen pixel off** from the desktop pixel under it. The screen is also redrawn after the HOME Menu or sleep. Four **render modes** sit side by side for comparison: `dirty` (the default), `check` (dirty, then every pixel on the screen compared with the viewport and the cursor; stale pixels are counted, logged and repaired), `box` (T08's one box a frame) and `full` (everything, every frame: the simple, known-correct path). **Bitmap caching stays off**: the traces so far do not warrant it, and the client now logs how much of each session's bitmap data repeated, which is what a cache could save. On Linux a host test drives the real view code through every mode and desktop layout and checks the screen pixel for pixel after every frame, and a backend check drives the real graphics code through FreeRDP's GDI ([below](#checks-on-linux)). **A hardware run is still needed** for the timings and to confirm each graphical case on a Windows host ([procedure](#hardware-test-procedure)).
+**Status:** The top screen is now updated from **dirty regions** instead of one bounding box a frame: the viewport is tracked as a grid of 8 × 8 tiles plus the exact bounding box of what changed, and each frame copies the changed tiles as rectangles that do not overlap. A single change is copied exactly as T08 did; changes spread over the screen no longer drag everything between them along. Two cursor bugs in T08 are fixed: the cursor was **blended again over itself** whenever anything else on the screen changed (darkening the shadow and soft edges of Windows pointers), and on a scaled desktop it was drawn **one screen pixel off** from the desktop pixel under it. The screen is also redrawn after the HOME Menu or sleep. Four **render modes** sit side by side for comparison: `dirty` (the default), `check` (dirty, then every pixel on the screen compared with the viewport and the cursor; stale pixels are counted, logged and repaired), `box` (T08's one box a frame) and `full` (everything, every frame: the simple, known-correct path). **Bitmap caching stays off**: the traces so far do not warrant it, and the client now logs how much of each session's bitmap data repeated, which is what a cache could save. On Linux a host test drives the real view code through every mode and desktop layout and checks the screen pixel for pixel after every frame, and a backend check drives the real graphics code through FreeRDP's GDI ([below](#checks-on-linux)). **On a New 3DS against the Windows 11 host, check mode compared the screen 3,625 times over two sessions (400 × 240 for 7½ minutes, 1200 × 720 for a minute) and found 0 stale pixels and 0 wrong cursor pixels**, through idle, a blinking caret with the cursor resting on the clock, typing, clicks, scrolling, a busy stretch of window activity and 555 pointer shape changes ([hardware results](#hardware-results)). Presenting costs about 0.1 ms per drawn frame in every mode measured; flushing the framebuffer costs 0.3 ms on every frame, so the flush, not the copy, is now the larger cost. Bitmap data repeated 9–16 %, below the bar for a cache. The HOME Menu, the lid and `full` mode were not exercised in this run.
 **Date:** 19 October 2026
 **Issue:** [T09](https://github.com/soup-bowl/3ds-rdp/issues/9)
 **Scope:** Bounded dirty-region presentation instead of a full-surface or whole-box redraw, a verified cursor path, invalidation, overlapping windows, scrolling and text, bitmap caching where the protocol and traces warrant it, and a simple known-correct mode for comparison. Zoom and pan are T10; the lower-screen keyboard and pointer are T10–T12.
@@ -169,27 +169,40 @@ The issue asks for a documented hardware test that reproduces each graphical cas
 
 ## Hardware results
 
-Not run yet.
+**Run 1** (New 3DS, 804 MHz + L2, 20 October 2026; `diag.log` posted by the project owner). Host: the Windows 11 machine from T05–T08, NLA required. Build 0.0.12, `3ds-rdp.3dsx` 3,422,452 bytes.
 
 | Item | Result |
 | --- | --- |
-| Console, CPU mode | |
-| Windows edition and build | |
-| Check mode, 400 × 240: stale and cursor faults per case | |
-| Check mode, 1200 × 720 | |
-| Anything wrong seen on the screen | |
-| `present` mean / max, `dirty` vs `box` vs `full` (idle, typing, drag) | |
-| Kpx and rectangles per mode | |
-| `check` cost (mean) | |
-| Same at 268 MHz | |
-| `rx` busy during drags | |
-| `rdp cache trace` | |
-| Decision: keep `dirty` as default; bitmap cache yes / no | |
+| Console, CPU mode | New 3DS, 804 MHz + L2; heap limit 90,496K |
+| Sessions | 400 × 240, 446 s (dirty, then check for most of it, a short stretch in box, then check again); 1200 × 720, 61 s, all in check. Both ended when the user signed out on the host (`ERRINFO_LOGOFF_BY_USER`) |
+| **Check mode, 400 × 240** | **2,923 comparisons: 0 stale pixels in 0 frames, 0 cursor pixels wrong in 0 frames**; no `rdp check:` fault lines |
+| **Check mode, 1200 × 720** | **702 comparisons: 0 stale, 0 cursor pixels wrong** |
+| Cases in the log | Long idle stretches at 17–19 updates per 10 s (the blinking caret and the clock, the cursor resting on it); typing through the system keyboard; left and right clicks; held and single wheel notches; a 10 s stretch of 138 updates (`rx` 17.6 % busy, window activity); 555 pointer shape changes (531 from the cache), 0 not decoded. All 1,108 updates were bitmap updates; no orders |
+| Not exercised | **HOME Menu and the lid**: the only `back from the HOME Menu or sleep` line follows the system keyboard closing (the applet triggers the same hook; the line now says so, and a mode switch on the status screen no longer logs an empty `rdp present` line for a mode that was never shown). **`full`**: it was only passed through on the status screen, never shown, so it has no figures |
+| `present` per drawn frame | `dirty` 1,599 frames, mean **128 µs** (max 1,579), 8,845 Kpx in 1,788 rects; `check` 2,896 frames, mean 139 µs, 18,329 Kpx in 3,545 rects (comparison excluded); `box` 267 frames, mean 92 µs, 898 Kpx in 267 rects. At 1200 × 720: `check` 698 frames, mean 67 µs |
+| Per pixel copied | `dirty` 23 µs per Kpx, `check` 22, `box` 27: the same cost per pixel, and `dirty` used only 1.1 rectangles a drawn frame, so the rectangle split costs nothing measurable. The means per frame differ because the activity differed: `box` only saw 5 s of clicking |
+| `full` (estimate) | Not measured. 96 Kpx a frame at the measured 22–27 µs per Kpx is about 2–2.5 ms on **every** frame, against about 0.05 ms per frame averaged over all frames for `dirty` |
+| Flush | `gfxFlushBuffers()` mean **298 µs on every frame** (23,135 frames), about 6.9 s over the session against about 0.6 s of presenting in all modes together |
+| Check cost | 3.3 ms per comparison at both sizes: fine for a diagnostic mode, not for everyday use |
+| `rx` busy | 1.7 % over the 400 × 240 session, at most 17.6 % in one 10 s stretch; 4.5 % at 1200 × 720, at most 20.1 % in the first 10 s (the first full paint and its scaling) |
+| `rdp cache trace` | 400 × 240: 6,488 rects, 19,638 KB; 1,569 repeated (3,198 KB, **16 %** of bytes). 1200 × 720: 2,399 rects, 4,843 KB; 1,338 repeated (469 KB, **9 %**) |
+| Input-to-screen latency | 400 × 240: 50 probes, mean 138 ms (queue→sent 5, →1st update 122, →screen 10); one 1,960 ms outlier. 1200 × 720: 4 probes, mean 145 ms |
+| Peak heap | 9,244K at 400 × 240, 10,659K at 1200 × 720 |
+| Secrets in the logs | None: the user name only |
+
+**Reading.**
+
+- **Stale rectangles and cursor artefacts:** none in any case the run covered, at one to one and scaled. The resting-cursor case that T08 got wrong (a translucent Windows pointer over a blinking caret and a ticking clock) ran for minutes with 0 cursor faults.
+- **Improvement:** against `full`, `dirty` avoids roughly 2 ms of copying on every frame. Against T08's box, the per-pixel cost is the same and the host workloads show `dirty` never copies more and up to 9 times less; on hardware both are about 0.1 ms per drawn frame, under 1 % of a 16.7 ms frame. **Keep `dirty` as the default.** There is no reason to fall back to the simpler path.
+- **Bitmap cache: no.** Repeats are 9–16 % of bitmap bytes and `rx` stays below 21 % busy even in the busiest 10 s, both under the [rule](#bitmap-caching). The trace stays in the client for later hosts and workloads.
+- **What now costs more than presenting** is the framebuffer flush every frame, including frames that drew nothing ([open items](#open-items)).
+
+Still to run: the HOME Menu and the lid, a few seconds of `full` shown on the desktop to replace the estimate, and optionally the same activity in `dirty` and `box` back to back, and 268 MHz.
 
 ## Open items
 
-- **The hardware run** above.
-- **Bitmap cache:** decide from the run's `rdp cache trace` and `rx` figures ([rule](#bitmap-caching)).
+- **The rest of the hardware run:** the HOME Menu, the lid and `full` on screen ([above](#hardware-results)).
+- **Flush only what changed:** `gfxFlushBuffers()` costs about 0.3 ms every frame, about ten times what presenting costs over a session. Skipping it on frames that drew nothing on the top screen, or flushing only the columns the region touched, is the next saving on this path.
 - **Connection-thread copy:** overlapping rectangles in one update are still each copied from the surface into the viewport (and box-filtered when scaled). The `copy` timing shows whether that needs the same treatment.
 - **Inverted pointer pixels:** draw monochrome pointers' invert pixels as true XOR against the desktop instead of FreeRDP's checkerboard.
 - **Zoom and pan** (T10) will change the layout under the region; the region and the cursor mapping are in viewport pixels, so only the copy into the viewport changes.

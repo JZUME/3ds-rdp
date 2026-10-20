@@ -864,8 +864,8 @@ bool rdp_view_shown(void)
 
 void rdp_view_cycle_render(void)
 {
-	/* The periodic line covers one mode: close the old one's. */
-	log_present(true);
+	/* The periodic line covers one mode: close the old one's, if it was shown at all. */
+	log_present(false);
 	s_mode = (rdp_render_mode)((s_mode + 1) % RDP_RENDER_COUNT);
 	s_render_logged = s_render[s_mode];
 	s_full = true;
@@ -898,7 +898,7 @@ void rdp_view_frame(const rdp_status *st, u32 down, u32 held, u32 up)
 		s_resumed = false;
 		s_full = true;
 		s_cursor_dirty = true;
-		diag_logf("rdp view: back from the HOME Menu or sleep, redrawn");
+		diag_logf("rdp view: back from the HOME Menu, an applet or sleep, redrawn");
 	}
 	if (s_frames_shown > 1) {
 		/* The previous frame's flush: part of what presenting costs. */
