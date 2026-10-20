@@ -121,6 +121,13 @@ HANDLE rdp_input_event(void)
 	return s_event;
 }
 
+void rdp_input_wake(void)
+{
+	if (s_ready) {
+		SetEvent(s_event);
+	}
+}
+
 /* Caller holds s_lock. */
 static input_event *last_locked(void)
 {

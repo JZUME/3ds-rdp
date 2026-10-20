@@ -2,9 +2,9 @@
 #define RDP_RDP_VIEW_H
 
 /*
- * Desktop view (T08, T09): the session's viewport on the top screen, the
- * 3DS buttons as pointer and keyboard input, and the session panel on the
- * bottom screen. Main thread only; rdp_probe.c drives it.
+ * Desktop view (T08, T09, T10): the session's viewport on the top screen,
+ * the 3DS buttons as pointer and keyboard input, and the session panel on
+ * the bottom screen. Main thread only; rdp_probe.c drives it.
  */
 
 #include "rdp/rdp.h"
@@ -24,6 +24,12 @@ typedef enum {
 void rdp_view_cycle_render(void);
 rdp_render_mode rdp_view_render(void);
 const char *rdp_view_render_name(rdp_render_mode mode);
+
+/*
+ * Fit or one to one (T10): Y on the desktop switches. Kept across sessions;
+ * one to one, the shown part of the desktop follows the pointer.
+ */
+rdp_zoom rdp_view_zoom(void);
 
 /* A new session: pointer to the centre, statistics cleared. */
 void rdp_view_reset(void);

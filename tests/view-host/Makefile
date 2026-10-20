@@ -1,5 +1,6 @@
-# Host test of the desktop presentation (T09): the real rdp_view.c and
-# rdp_region.c, built for Linux against stand-ins, with ASan and UBSan.
+# Host test of the desktop presentation (T09, T10): the real rdp_view.c,
+# rdp_region.c and rdp_layout.c, built for Linux against stand-ins, with
+# ASan and UBSan.
 #
 #   make -C tests/view-host        build and run
 #
@@ -10,7 +11,7 @@ CC	?=	cc
 CFLAGS	:=	-std=gnu11 -g -O1 -Wall -Wextra -fno-omit-frame-pointer \
 		-fsanitize=address,undefined -fno-sanitize-recover=undefined \
 		-Istub -I$(ROOT)/include -I$(ROOT)/source/rdp
-SOURCES	:=	view_test.c $(ROOT)/source/rdp/rdp_view.c $(ROOT)/source/rdp/rdp_region.c
+SOURCES	:=	view_test.c $(ROOT)/source/rdp/rdp_view.c $(ROOT)/source/rdp/rdp_region.c $(ROOT)/source/rdp/rdp_layout.c
 
 .PHONY: run clean
 
