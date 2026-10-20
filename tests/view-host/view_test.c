@@ -1625,6 +1625,10 @@ static void test_trackpad(const layout *l)
 	tap(40, 220);
 	CHECK(t_held[RDP_BUTTON_LEFT] && t_presses[RDP_BUTTON_LEFT] == presses + 1,
 		"%s: A held: Left touched and lifted let go of it", l->name);
+	t_ms += 1000;
+	tap(160, 100);
+	CHECK(t_held[RDP_BUTTON_LEFT] && t_presses[RDP_BUTTON_LEFT] == presses + 1,
+		"%s: A held: a tap on the pad let go of it", l->name);
 	loop(0, STYLUS_OFF, 0, 0);
 	CHECK(!t_held[RDP_BUTTON_LEFT] && t_release_x == t_px && t_release_y == t_py && t_px > l->width / 2,
 		"%s: A held over strokes: released at %d,%d, pointer %d,%d", l->name, t_release_x, t_release_y, t_px, t_py);
@@ -1655,6 +1659,18 @@ static void test_trackpad(const layout *l)
 	tap(160, 100);
 	CHECK(t_presses[RDP_BUTTON_LEFT] == presses + 3 && !t_held[RDP_BUTTON_LEFT],
 		"%s: after hiding the desktop: %u presses", l->name, t_presses[RDP_BUTTON_LEFT] - presses);
+
+	/*
+	 * The view on its own: a button the stylus holds is forgotten when the
+	 * desktop is hidden, so it does not come back with the desktop and
+	 * outlast A.
+	 */
+	rdp_touch_button(RDP_BUTTON_LEFT, true);
+	rdp_view_show(false);
+	rdp_view_show(true);
+	loop(KEY_A, STYLUS_OFF, 0, 0);
+	loop(0, STYLUS_OFF, 0, 0);
+	CHECK(!t_held[RDP_BUTTON_LEFT], "%s: a stylus button came back after hiding the desktop", l->name);
 
 	/* Y mid-drag: the drag carries on through the zoom switch and ends with the lift. */
 	slide(40, 220, 60, 200, 4);
