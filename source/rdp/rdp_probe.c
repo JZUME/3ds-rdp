@@ -1,13 +1,14 @@
 /*
- * RDP connection probe (T05, T06, T07, T08): one FreeRDP connection to the
+ * RDP connection probe (T05, T06, T07, T08, T09): one FreeRDP connection to the
  * T02 harness's host and port, drawn on the top screen while it runs. It
  * asks for a user name and password first, then shows the stages and the
  * certificate prompt. Once the session paints, the top screen shows the
  * remote desktop and the buttons drive its pointer and keyboard
  * (rdp_view.c); SELECT switches to the status screen with the negotiated
  * graphics and the updates received. START (or B on the status screen)
- * disconnects; Y saves a snapshot of the surface. A summary with timings
- * and heap figures goes to diag; the password never does.
+ * disconnects; Y saves a snapshot of the surface; X on the status screen
+ * chooses how the desktop is drawn (T09). A summary with timings and heap
+ * figures goes to diag; the password never does.
  */
 #include <stdarg.h>
 #include <stdio.h>
@@ -206,10 +207,11 @@ static void draw_stages(const rdp_status *st)
 			errors ? " ERR" : "");
 	}
 	clear_rows(y, ROW_LAST - 1);
-	row(ROW_LAST, "%s",
-		st->finished ? "A/B close"
-			     : (gfx->active ? "B disconnect  Y snapshot  SELECT desktop"
-					    : (st->connected ? "B disconnect" : "B abort")));
+	if (st->finished || !gfx->active) {
+		row(ROW_LAST, "%s", st->finished ? "A/B close" : (st->connected ? "B disconnect" : "B abort"));
+	} else {
+		row(ROW_LAST, "B end  Y snap  SELECT desktop  X render %s", rdp_view_render_name(rdp_view_render()));
+	}
 }
 
 static void draw(const rdp_status *st)
@@ -425,6 +427,8 @@ bool rdp_probe_update(u32 keys_down, u32 keys_held, u32 keys_up)
 		rdp_view_frame(&st, 0, 0, 0);
 	} else if ((keys_down & KEY_Y) && st.graphics.active) {
 		rdp_request_snapshot();
+	} else if ((keys_down & KEY_X) && st.graphics.active) {
+		rdp_view_cycle_render();
 	}
 
 	if (st.graphics.width != 0) {
