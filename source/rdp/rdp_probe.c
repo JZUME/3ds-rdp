@@ -1,25 +1,30 @@
 /*
- * RDP connection probe (T05 to T10): one FreeRDP connection to the
- * T02 harness's host and port, drawn on the top screen while it runs. It
- * asks for a user name and password first, then shows the stages and the
- * certificate prompt. Once the session paints, the top screen shows the
+ * RDP connection probe (T05 to T10, T13): one FreeRDP connection to a
+ * connection profile, drawn on the top screen while it runs. It asks for
+ * the password (and the user name, if the profile has none) first, then
+ * shows the stages and the certificate prompt. Once the session paints, the top screen shows the
  * remote desktop and the buttons drive its pointer and keyboard
  * (rdp_view.c); SELECT switches to the status screen with the negotiated
  * graphics and the updates received. START (or B on the status screen)
  * disconnects. On the desktop Y switches between fit and one to one zoom
  * (T10); on the status screen Y saves a snapshot of the surface and X
  * chooses how the desktop is drawn (T09). A summary with timings and heap
- * figures goes to diag; the password never does.
+ * figures goes to diag; the password never does. Once the connection has
+ * ended, the screen says why in plain words (T13); A connects to the same
+ * profile again and B closes.
  */
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <3ds.h>
 
 #include "diag/diag.h"
 #include "graphics/status.h"
 #include "platform/platform.h"
+#include "config/known_hosts.h"
 #include "rdp/rdp.h"
+#include "rdp/trust.h"
 #include "rdp_view.h"
 #include "ui/ui.h"
 
@@ -33,29 +38,15 @@ static bool s_reported;
 /* The desktop was shown once by itself; after that only SELECT switches. */
 static bool s_view_started;
 static rdp_target s_target;
+/* What the probe connected to, for A to reconnect (T13). */
+static profile s_profile;
+/* The old certificate was forgotten after a change: the next connection asks about the new one. */
+static bool s_forgot;
 static diag_mem s_mem_start;
 static u32 s_heap_peak;
 static u32 s_global_peak_start;
 /* Pre-fills the next prompt. Kept in memory only, never saved. */
 static char s_last_user[RDP_USER_MAX];
-
-/*
- * Desktop sizes to ask the host for, smallest first: the top screen, then
- * larger ones with the same 5:3 shape, which the client scales down to fill
- * it (T08): 1.5, 2, 2.5 and 3 desktop pixels to a screen pixel. Not saved.
- */
-static const struct {
-	u16 width;
-	u16 height;
-	const char *name;
-} s_sizes[] = {
-	{ 400, 240, "400x240" },
-	{ 600, 360, "600x360" },
-	{ 800, 480, "800x480" },
-	{ 1000, 600, "1000x600" },
-	{ 1200, 720, "1200x720" },
-};
-static size_t s_size;
 
 bool rdp_probe_available(void)
 {
@@ -70,19 +61,6 @@ const char *rdp_probe_backend(void)
 bool rdp_probe_active(void)
 {
 	return s_active;
-}
-
-void rdp_probe_cycle_size(int step)
-{
-	const size_t count = sizeof(s_sizes) / sizeof(s_sizes[0]);
-
-	s_size = (s_size + count + (step < 0 ? count - 1 : 1)) % count;
-	diag_logf("rdp desktop size %s", s_sizes[s_size].name);
-}
-
-const char *rdp_probe_size_name(void)
-{
-	return s_sizes[s_size].name;
 }
 
 static void row(int y, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
@@ -131,20 +109,131 @@ static int fingerprint(int y, int last, const char *label, const char *text)
 	return y;
 }
 
+/* The 3DS's own date, which the validity dates are checked against. */
+static void today(char *out, size_t size)
+{
+	time_t now = time(NULL);
+	struct tm *tm = gmtime(&now);
+
+	if (tm == NULL || strftime(out, size, "%Y-%m-%d", tm) == 0) {
+		snprintf(out, size, "?");
+	}
+}
+
 static void draw_cert(const rdp_status *st)
 {
 	const rdp_cert_info *cert = &st->cert;
+	char problems[80];
+	char date[16];
 	int y = ROW_FIRST + 2;
 
-	row(y++, "SERVER CERTIFICATE: not trusted%s", cert->mismatch ? ", name mismatch" : "");
+	rdp_cert_problems_text(cert->problems, problems, sizeof(problems));
+	row(y++, "%s", cert->known ? "KNOWN CERTIFICATE, NOW OUTSIDE ITS DATES" : "SERVER CERTIFICATE NOT TRUSTED");
+	y = wrap(y, y + 1, "why", problems);
 	row(y++, "host   %s:%u", cert->host, cert->port);
 	row(y++, "cn     %s", cert->common_name);
-	y = wrap(y, ROW_FIRST + 7, "issuer", cert->issuer);
-	y = fingerprint(y, ROW_LAST - 3, "sha256 fingerprint", cert->fingerprint);
-	clear_rows(y, ROW_LAST - 3);
-	row(ROW_LAST - 2, "Check the fingerprint on the host first.");
-	row(ROW_LAST - 1, "A accept until exit (not saved)");
+	y = wrap(y, y + 1, "issuer", cert->issuer);
+	if (cert->problems & RDP_CERT_VALIDITY) {
+		today(date, sizeof(date));
+		row(y++, "valid  %.10s to %.10s, 3DS %s", cert->not_before, cert->not_after, date);
+	} else {
+		row(y++, "valid  %.10s to %.10s", cert->not_before, cert->not_after);
+	}
+	y = fingerprint(y, ROW_LAST - 4, "sha256 fingerprint", cert->fingerprint);
+	clear_rows(y, ROW_LAST - 4);
+	row(ROW_LAST - 3, "Check the fingerprint on the host first.");
+	row(ROW_LAST - 2, "A accept until exit");
+	if (cert->can_save) {
+		row(ROW_LAST - 1, "X accept and remember (saved on the SD card)");
+	} else {
+		row(ROW_LAST - 1, "(cannot be remembered: %s)",
+			(cert->problems & RDP_CERT_VALIDITY) ? "outside its dates" : "faulty");
+	}
 	row(ROW_LAST, "B reject");
+}
+
+/* Stage timings in two rows: "tcp 98  x224 52  tls 480  nla FAIL". */
+static int stage_summary(int y, const rdp_status *st)
+{
+	char text[2][COLS + 1] = { "", "" };
+	size_t used[2] = { 0, 0 };
+
+	for (int stage = 0; stage <= (int)st->stage && stage < RDP_STAGE_COUNT; stage++) {
+		bool ok = stage < (int)st->stage || st->stage_ok[stage];
+		int line = stage < 3 ? 0 : 1;
+		int n;
+
+		if (ok) {
+			n = snprintf(text[line] + used[line], sizeof(text[line]) - used[line], "%s %lu ms  ",
+				rdp_stage_name(stage), (unsigned long)st->stage_ms[stage]);
+		} else {
+			n = snprintf(text[line] + used[line], sizeof(text[line]) - used[line], "%s FAIL  ",
+				rdp_stage_name(stage));
+		}
+		if (n > 0 && (size_t)n < sizeof(text[line]) - used[line]) {
+			used[line] += (size_t)n;
+		}
+	}
+	row(y++, "%s", text[0]);
+	row(y++, "%s", text[1]);
+	return y;
+}
+
+/* Two rows of hint, split at its newline. */
+static int hint(int y, const char *text)
+{
+	const char *newline = strchr(text, '\n');
+
+	if (newline != NULL) {
+		row(y++, "%.*s", (int)(newline - text), text);
+		row(y++, "%s", newline + 1);
+	} else {
+		row(y++, "%s", text);
+		row(y++, "%s", "");
+	}
+	return y;
+}
+
+/* The connection has ended: why, what to do, then the details (T13). */
+static void draw_outcome(const rdp_status *st)
+{
+	const rdp_graphics *gfx = &st->graphics;
+	bool forgettable = st->cert_changed && known_fingerprint_valid(st->cert_old_fingerprint);
+	int y = ROW_FIRST + 2;
+	diag_mem mem;
+
+	row(y++, ">> %s", rdp_failure_title(st->failure));
+	row(y++, "%s", st->note);
+	y = hint(y, rdp_failure_hint(st->failure));
+	y = stage_summary(y, st);
+
+	if (st->cert_changed) {
+		y = fingerprint(y, y + 2, "new sha256", st->cert.fingerprint);
+		y = fingerprint(y, y + 2, st->cert_changed_saved ? "saved sha256" : "sha256 accepted in this run",
+			st->cert_old_fingerprint);
+	} else {
+		diag_mem_sample(&mem);
+		row(y++, "cert   %s", st->cert_result[0] ? st->cert_result : "-");
+		row(y++, "sec    %s", st->security[0] ? st->security : "-");
+		if (gfx->width != 0) {
+			row(y++, "gfx    %ux%u %ubpp, upd %lu", gfx->width, gfx->height, gfx->color_depth,
+				(unsigned long)gfx->frames);
+		} else {
+			row(y++, "state  %s", st->state[0] ? st->state : "-");
+		}
+		row(y++, "error  %s", st->error_name);
+		row(y++, "time   %lu ms, heap %luK, peak %luK", (unsigned long)st->elapsed_ms,
+			(unsigned long)(mem.heap_used / 1024), (unsigned long)(s_heap_peak / 1024));
+	}
+	clear_rows(y, ROW_LAST - 2);
+	if (s_forgot) {
+		row(ROW_LAST - 1, "Old certificate forgotten: A to review the new one.");
+	} else if (forgettable) {
+		row(ROW_LAST - 1, "Renewed on purpose? Y forgets the old one.");
+	} else {
+		row(ROW_LAST - 1, "%s", "");
+	}
+	row(ROW_LAST, "A connect again   B close");
 }
 
 static void draw_stages(const rdp_status *st)
@@ -185,10 +274,7 @@ static void draw_stages(const rdp_status *st)
 	row(y++, "heap   %luK, peak %luK (start %luK)", (unsigned long)(mem.heap_used / 1024),
 		(unsigned long)(s_heap_peak / 1024), (unsigned long)(s_mem_start.heap_used / 1024));
 	row(y++, "time   %lu ms", (unsigned long)st->elapsed_ms);
-	if (st->finished) {
-		row(y++, "result %s", st->connected ? (st->user_disconnect ? "connected, disconnected" : st->error_name)
-						    : st->error_name);
-	} else if (st->connected && gfx->frames > 0) {
+	if (st->connected && gfx->frames > 0) {
 		row(y++, "result ACTIVE in %lu ms, 1st update +%lu ms", (unsigned long)st->connect_ms,
 			(unsigned long)gfx->first_frame_ms);
 	} else if (st->connected) {
@@ -209,8 +295,8 @@ static void draw_stages(const rdp_status *st)
 			errors ? " ERR" : "");
 	}
 	clear_rows(y, ROW_LAST - 1);
-	if (st->finished || !gfx->active) {
-		row(ROW_LAST, "%s", st->finished ? "A/B close" : (st->connected ? "B disconnect" : "B abort"));
+	if (!gfx->active) {
+		row(ROW_LAST, "%s", st->connected ? "B disconnect" : "B abort");
 	} else {
 		row(ROW_LAST, "B end  Y snap  SELECT desktop  X render %s", rdp_view_render_name(rdp_view_render()));
 	}
@@ -219,10 +305,12 @@ static void draw_stages(const rdp_status *st)
 static void draw(const rdp_status *st)
 {
 	platform_select_top();
-	row(ROW_FIRST, "RDP probe  %s:%u", s_target.host, s_target.port);
+	row(ROW_FIRST, "RDP  %s%s%s:%u", s_profile.user, s_profile.user[0] ? " @ " : "", s_target.host, s_target.port);
 	row(ROW_FIRST + 1, "%s", rdp_backend_version());
 	if (st->cert_pending) {
 		draw_cert(st);
+	} else if (st->finished) {
+		draw_outcome(st);
 	} else {
 		draw_stages(st);
 	}
@@ -256,6 +344,7 @@ static void report(const rdp_status *st)
 	diag_mem_sample(&mem);
 	diag_logf("rdp result: %s, furthest stage %s%s%s", ok ? "connected" : "FAIL", rdp_stage_name(failed),
 		ok ? "" : ", failed there: ", ok ? "" : (st->note[0] ? st->note : st->error_name));
+	diag_logf("rdp outcome shown: %s", rdp_failure_title(st->failure));
 	diag_logf("rdp error 0x%08lX %s", (unsigned long)st->error, st->error_name);
 	diag_logf("rdp cert %s; security %s", st->cert_result[0] ? st->cert_result : "-",
 		st->security[0] ? st->security : "-");
@@ -291,26 +380,33 @@ static void report(const rdp_status *st)
 
 /*
  * The system keyboard, before anything connects, so the server's CredSSP
- * exchange never waits on typing. "DOMAIN\user" and "user@domain" work;
- * a local account is just its name.
+ * exchange never waits on typing. A profile with a user name only asks for
+ * the password. "DOMAIN\user" and "user@domain" work; a local account is
+ * just its name.
  */
-static bool ask_credentials(rdp_credentials *credentials)
+static bool ask_credentials(const profile *target, rdp_credentials *credentials)
 {
+	char hint[64];
 	SwkbdState kbd;
 
 	memset(credentials, 0, sizeof(*credentials));
 
-	swkbdInit(&kbd, SWKBD_TYPE_WESTERN, 2, RDP_USER_MAX - 1);
-	swkbdSetHintText(&kbd, "User (DOMAIN\\user or user@domain)");
-	swkbdSetInitialText(&kbd, s_last_user);
-	swkbdSetValidation(&kbd, SWKBD_NOTBLANK_NOTEMPTY, 0, 0);
-	if (swkbdInputText(&kbd, credentials->user, sizeof(credentials->user)) != SWKBD_BUTTON_CONFIRM) {
-		return false;
+	if (target->user[0] != '\0') {
+		snprintf(credentials->user, sizeof(credentials->user), "%s", target->user);
+	} else {
+		swkbdInit(&kbd, SWKBD_TYPE_WESTERN, 2, RDP_USER_MAX - 1);
+		swkbdSetHintText(&kbd, "User (DOMAIN\\user or user@domain)");
+		swkbdSetInitialText(&kbd, s_last_user);
+		swkbdSetValidation(&kbd, SWKBD_NOTBLANK_NOTEMPTY, 0, 0);
+		if (swkbdInputText(&kbd, credentials->user, sizeof(credentials->user)) != SWKBD_BUTTON_CONFIRM) {
+			return false;
+		}
+		snprintf(s_last_user, sizeof(s_last_user), "%s", credentials->user);
 	}
-	snprintf(s_last_user, sizeof(s_last_user), "%s", credentials->user);
 
+	snprintf(hint, sizeof(hint), "Password for %.40s", credentials->user);
 	swkbdInit(&kbd, SWKBD_TYPE_WESTERN, 2, RDP_PASSWORD_MAX - 1);
-	swkbdSetHintText(&kbd, "Password");
+	swkbdSetHintText(&kbd, hint);
 	swkbdSetPasswordMode(&kbd, SWKBD_PASSWORD_HIDE_DELAY);
 	swkbdSetValidation(&kbd, SWKBD_NOTEMPTY, 0, 0);
 	if (swkbdInputText(&kbd, credentials->password, sizeof(credentials->password)) != SWKBD_BUTTON_CONFIRM) {
@@ -320,7 +416,7 @@ static bool ask_credentials(rdp_credentials *credentials)
 	return true;
 }
 
-void rdp_probe_start(const char *host, u16 port, u32 timeout_ms)
+void rdp_probe_start(const profile *target, u32 timeout_ms)
 {
 	rdp_credentials credentials;
 	rdp_status st;
@@ -329,11 +425,11 @@ void rdp_probe_start(const char *host, u16 port, u32 timeout_ms)
 	if (s_active) {
 		return;
 	}
-	if (host == NULL || host[0] == '\0') {
-		diag_logf("set a host first (X)");
+	if (target == NULL || !profile_valid(target)) {
+		diag_logf("set a host first (Hosts tab or X)");
 		return;
 	}
-	ok = ask_credentials(&credentials);
+	ok = ask_credentials(target, &credentials);
 	/* The system keyboard drew over the lower screen. */
 	ui_redraw();
 	if (!ok) {
@@ -341,18 +437,20 @@ void rdp_probe_start(const char *host, u16 port, u32 timeout_ms)
 		return;
 	}
 
+	s_profile = *target;
 	memset(&s_target, 0, sizeof(s_target));
-	snprintf(s_target.host, sizeof(s_target.host), "%s", host);
-	s_target.port = port;
+	snprintf(s_target.host, sizeof(s_target.host), "%s", target->host);
+	s_target.port = target->port;
 	s_target.timeout_ms = timeout_ms;
-	s_target.width = s_sizes[s_size].width;
-	s_target.height = s_sizes[s_size].height;
+	s_target.width = target->width;
+	s_target.height = target->height;
 
 	diag_mem_sample(&s_mem_start);
 	s_heap_peak = s_mem_start.heap_used;
 	s_global_peak_start = s_mem_start.heap_peak;
 	s_reported = false;
 	s_view_started = false;
+	s_forgot = false;
 	s_active = true;
 	rdp_view_reset();
 
@@ -366,6 +464,21 @@ void rdp_probe_start(const char *host, u16 port, u32 timeout_ms)
 	rdp_wipe(&credentials, sizeof(credentials));
 	rdp_get_status(&st);
 	draw(&st);
+}
+
+/* Free the finished connection's context. */
+static void close_probe(void)
+{
+	diag_mem mem;
+
+	rdp_finish();
+	diag_mem_sample(&mem);
+	diag_logf("rdp context freed, heap %luK (start %luK)", (unsigned long)(mem.heap_used / 1024),
+		(unsigned long)(s_mem_start.heap_used / 1024));
+	s_active = false;
+	rdp_view_panel_clear();
+	platform_select_top();
+	consoleClear();
 }
 
 /* Back to the console on the top screen: the status header, then the probe's rows. */
@@ -389,6 +502,8 @@ bool rdp_probe_update(u32 keys_down, u32 keys_held, u32 keys_up)
 	if (st.cert_pending) {
 		if (keys_down & KEY_A) {
 			rdp_decide_certificate(RDP_CERT_ACCEPT);
+		} else if ((keys_down & KEY_X) && st.cert.can_save) {
+			rdp_decide_certificate(RDP_CERT_ACCEPT_SAVE);
 		} else if (keys_down & KEY_B) {
 			rdp_decide_certificate(RDP_CERT_REJECT);
 		}
@@ -401,17 +516,21 @@ bool rdp_probe_update(u32 keys_down, u32 keys_held, u32 keys_up)
 			rdp_view_report();
 			s_reported = true;
 		}
-		if (keys_down & (KEY_A | KEY_B | KEY_START)) {
-			diag_mem mem;
+		if ((keys_down & KEY_Y) && st.cert_changed && !s_forgot &&
+			known_fingerprint_valid(st.cert_old_fingerprint)) {
+			s_forgot = rdp_trust_forget(st.cert.host, st.cert.port);
+			diag_logf("cert for %s:%u %s", st.cert.host, st.cert.port,
+				s_forgot ? "forgotten: the next connection asks about the new one" : "not forgotten");
+		} else if (keys_down & KEY_A) {
+			/* Reconnect: the password is asked for again, as it was never kept. */
+			profile again = s_profile;
 
-			rdp_finish();
-			diag_mem_sample(&mem);
-			diag_logf("rdp context freed, heap %luK (start %luK)", (unsigned long)(mem.heap_used / 1024),
-				(unsigned long)(s_mem_start.heap_used / 1024));
-			s_active = false;
-			rdp_view_panel_clear();
-			platform_select_top();
-			consoleClear();
+			close_probe();
+			graphics_draw_status();
+			rdp_probe_start(&again, s_target.timeout_ms);
+			return s_active;
+		} else if (keys_down & (KEY_B | KEY_START)) {
+			close_probe();
 			return false;
 		}
 	} else if (keys_down & KEY_START) {

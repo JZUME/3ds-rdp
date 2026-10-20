@@ -7,9 +7,11 @@
 
 ## Tabs
 
+T13 adds a third tab, **Hosts**, with the connection profiles ([profiles-3ds.md](profiles-3ds.md)). The app now starts on it, and showing the desktop switches from it to **Keyboard**.
+
 | Tab | Shows | Notes |
 | --- | --- | --- |
-| **Keyboard** (default) | The keyboard | Keys reach the host only while the desktop is on the top screen; otherwise the tab bar says `no desktop` and the labels are grey. The **Fn**/**abc** page key still works |
+| **Keyboard** | The keyboard | Keys reach the host only while the desktop is on the top screen; otherwise the tab bar says `no desktop` and the labels are grey. The **Fn**/**abc** page key still works |
 | **Logs** | The session panel and the diag log, as in T08 | Three rows shorter than before: the tab bar takes the top 24 pixels |
 
 The tab bar also shows the modifiers that are down, in both tabs: blue for latched, orange for locked.

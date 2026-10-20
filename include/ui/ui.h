@@ -3,19 +3,26 @@
 
 #include <3ds.h>
 #include <stdbool.h>
+#include <stddef.h>
+
+
+#include "config/profiles.h"
 
 /*
- * The lower screen (T12): two tabs, picked by touching the tab bar.
+ * The lower screen (T12, T13): three tabs, picked by touching the tab bar.
  *
- * - Keyboard (the default): a PC keyboard, US ANSI layout, on two pages,
- *   sent to the remote desktop as scancodes, with sticky modifiers.
- * - Logs: the session panel and the diag log (T08). While the keyboard is
+ * - Keyboard: a PC keyboard, US ANSI layout, on two pages, sent to the
+ *   remote desktop as scancodes, with sticky modifiers.
+ * - Logs: the session panel and the diag log (T08). While another tab is
  *   shown they go on printing off-screen and come back whole.
+ * - Hosts (shown at start, T13): the connection profiles. Showing the
+ *   desktop switches from it to Keyboard.
  *
  * Main thread only. The trackpad and direct-touch pointer modes (T11) will
  * be further tabs.
  */
 
+/* After net_harness_init(): the first profile may come from its old settings. */
 void ui_init(void);
 
 /* Once a frame, with the frame's buttons: the tab bar and the keyboard read the touchscreen. */
@@ -32,5 +39,22 @@ void ui_keyboard_enable(bool enabled);
 
 /* A click or a D-pad key has ended: modifiers latched for one key are released. */
 void ui_keyboard_used(void);
+
+/* --- Connection profiles (T13), kept by the Hosts tab ------------------------ */
+
+/* The selected profile; NULL if there is none yet. */
+const profile *ui_profile(void);
+size_t ui_profile_index(void);
+size_t ui_profile_count(void);
+
+/* Select the next (+1) or previous (-1) profile. Not while connected. */
+void ui_profile_step(int step);
+
+/* The system keyboard for the selected profile's host (a new profile if there is none) or port. */
+void ui_profile_edit_host(void);
+void ui_profile_edit_port(void);
+
+/* Connect was touched since the last call. */
+bool ui_connect_requested(void);
 
 #endif

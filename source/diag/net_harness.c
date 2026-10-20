@@ -24,8 +24,9 @@
 #define ATTEMPTS_MAX 100
 
 typedef struct {
-	char host[HOST_MAX];
-	u16 port;
+	/* Before T13 the target was kept here; now it is the selected profile, and these are only read once. */
+	char legacy_host[HOST_MAX];
+	u16 legacy_port;
 	u32 timeout_ms;
 	u32 attempts;
 } harness_config;
@@ -76,8 +77,8 @@ static void load_config(void)
 	char line[128];
 	FILE *file;
 
-	s_config.host[0] = '\0';
-	s_config.port = DEFAULT_PORT;
+	s_config.legacy_host[0] = '\0';
+	s_config.legacy_port = DEFAULT_PORT;
 	s_config.timeout_ms = DEFAULT_TIMEOUT_MS;
 	s_config.attempts = DEFAULT_ATTEMPTS;
 
@@ -100,11 +101,11 @@ static void load_config(void)
 		value = trim(eq + 1);
 
 		if (strcmp(key, "host") == 0) {
-			snprintf(s_config.host, sizeof(s_config.host), "%s", value);
+			snprintf(s_config.legacy_host, sizeof(s_config.legacy_host), "%s", value);
 		} else if (strcmp(key, "port") == 0) {
 			u32 port = strtoul(value, NULL, 10);
 			if (port >= 1 && port <= 65535) {
-				s_config.port = (u16)port;
+				s_config.legacy_port = (u16)port;
 			}
 		} else if (strcmp(key, "timeout_ms") == 0) {
 			s_config.timeout_ms = clamp_u32(strtoul(value, NULL, 10), TIMEOUT_MIN_MS, TIMEOUT_MAX_MS);
@@ -116,36 +117,48 @@ static void load_config(void)
 	fclose(file);
 }
 
-static void save_config(void)
+/* The target is the selected connection profile (T13). */
+static const char *target_host(void)
 {
-	FILE *file = fopen(NET_HARNESS_CONFIG_PATH, "w");
+	const profile *p = ui_profile();
 
-	if (file == NULL) {
-		diag_logf("could not save %s", NET_HARNESS_CONFIG_PATH);
-		return;
-	}
+	return p != NULL ? p->host : "";
+}
 
-	fprintf(file, "# 3DS RDP T02 TCP probe. No credentials belong in this file.\n");
-	fprintf(file, "host=%s\n", s_config.host);
-	fprintf(file, "port=%u\n", s_config.port);
-	fprintf(file, "timeout_ms=%lu\n", (unsigned long)s_config.timeout_ms);
-	fprintf(file, "attempts=%lu\n", (unsigned long)s_config.attempts);
-	fclose(file);
+static u16 target_port(void)
+{
+	const profile *p = ui_profile();
+
+	return p != NULL ? p->port : DEFAULT_PORT;
 }
 
 void net_harness_init(void)
 {
 	load_config();
-	diag_logf("probe %s:%u timeout %lums %s", s_config.host[0] ? s_config.host : "(no host)", s_config.port,
-		(unsigned long)s_config.timeout_ms, s_blocking ? "blocking" : "nonblocking");
+	diag_logf("probe timeout %lums %s", (unsigned long)s_config.timeout_ms, s_blocking ? "blocking" : "nonblocking");
+}
+
+void net_harness_legacy_target(const char **host, u16 *port)
+{
+	*host = s_config.legacy_host;
+	*port = s_config.legacy_port;
 }
 
 void net_harness_draw(void)
 {
+	const profile *p = ui_profile();
+	char line[64];
+
 	platform_select_top();
-	printf("\x1b[12;2HTCP probe");
-	printf("\x1b[13;2Hhost      %-36.36s", s_config.host[0] ? s_config.host : "(not set - press X)");
-	printf("\x1b[14;2Hport      %-5u", s_config.port);
+	if (p != NULL) {
+		snprintf(line, sizeof(line), "%u/%u  %.20s%s%.24s", (unsigned)(ui_profile_index() + 1),
+			(unsigned)ui_profile_count(), p->user, p->user[0] ? " @ " : "", p->host);
+	} else {
+		snprintf(line, sizeof(line), "(none - Hosts tab, or press X)");
+	}
+	printf("\x1b[12;2Hprofile   %-38.38s", line);
+	printf("\x1b[13;2Hhost      %-38.38s", p != NULL ? p->host : "-");
+	printf("\x1b[14;2Hport      %-5u  size %-10s", target_port(), p != NULL ? profile_size_name(p) : "-");
 	printf("\x1b[15;2Htimeout   %-5lu ms   attempts %-3lu", (unsigned long)s_config.timeout_ms,
 		(unsigned long)s_config.attempts);
 	printf("\x1b[16;2Hconnect   %-30s", s_blocking ? "BLOCKING - no timeout, may hang" : "non-blocking");
@@ -170,70 +183,19 @@ void net_harness_draw(void)
 
 	printf("\x1b[17;2Hstatus    %-36.36s", !net_ready() ? "sockets unavailable" : (s_running ? "running" : "idle"));
 
-	printf("\x1b[21;2HA probe once     R run x%-3lu   B stop", (unsigned long)s_config.attempts);
-	printf("\x1b[22;2HX edit host      Y edit port  L connect mode");
-	printf("\x1b[23;2HSELECT RDP probe  %-12s START exit", rdp_probe_available() ? rdp_probe_size_name() : "(not built)");
-	if (rdp_probe_available()) {
-		printf("\x1b[24;2H</> RDP desktop size%s", platform_is_new_3ds() ? "   ^/v CPU speed" : "");
+	printf("\x1b[21;2HTCP probe: A once  R run x%-3lu  B stop  L mode", (unsigned long)s_config.attempts);
+	printf("\x1b[22;2HX edit host      Y edit port  </> profile");
+	printf("\x1b[23;2HSELECT connect (RDP)%-12s START exit", rdp_probe_available() ? "" : " (not built)");
+	if (platform_is_new_3ds()) {
+		printf("\x1b[24;2H^/v CPU speed");
 	}
 	printf("\x1b[25;2Hlog  %s", DIAG_LOG_PATH);
 }
 
-static void edit_host(void)
-{
-	SwkbdState kbd;
-	SwkbdButton pressed;
-	char buf[HOST_MAX];
-
-	swkbdInit(&kbd, SWKBD_TYPE_WESTERN, 2, HOST_MAX - 1);
-	swkbdSetHintText(&kbd, "Host name or IPv4 address");
-	swkbdSetInitialText(&kbd, s_config.host);
-	swkbdSetValidation(&kbd, SWKBD_NOTBLANK_NOTEMPTY, 0, 0);
-
-	pressed = swkbdInputText(&kbd, buf, sizeof(buf));
-	/* The system keyboard drew over the lower screen. */
-	ui_redraw();
-	if (pressed == SWKBD_BUTTON_CONFIRM) {
-		snprintf(s_config.host, sizeof(s_config.host), "%s", trim(buf));
-		save_config();
-		diag_logf("host set to %s", s_config.host);
-	}
-}
-
-static void edit_port(void)
-{
-	SwkbdState kbd;
-	SwkbdButton pressed;
-	char buf[8];
-	char initial[8];
-	u32 port;
-
-	snprintf(initial, sizeof(initial), "%u", s_config.port);
-	swkbdInit(&kbd, SWKBD_TYPE_NUMPAD, 2, 5);
-	swkbdSetInitialText(&kbd, initial);
-	swkbdSetValidation(&kbd, SWKBD_NOTEMPTY, 0, 0);
-
-	pressed = swkbdInputText(&kbd, buf, sizeof(buf));
-	ui_redraw();
-	if (pressed != SWKBD_BUTTON_CONFIRM) {
-		return;
-	}
-
-	port = strtoul(buf, NULL, 10);
-	if (port < 1 || port > 65535) {
-		diag_logf("port %s out of range", buf);
-		return;
-	}
-
-	s_config.port = (u16)port;
-	save_config();
-	diag_logf("port set to %u", s_config.port);
-}
-
 static void start_run(u32 attempts)
 {
-	if (s_config.host[0] == '\0') {
-		diag_logf("set a host first (X)");
+	if (target_host()[0] == '\0') {
+		diag_logf("set a host first (Hosts tab or X)");
 		return;
 	}
 
@@ -244,7 +206,7 @@ static void start_run(u32 attempts)
 	diag_mem_sample(&s_run.mem_start);
 	s_running = true;
 
-	diag_logf("run: %lu x %s:%u timeout %lums %s", (unsigned long)attempts, s_config.host, s_config.port,
+	diag_logf("run: %lu x %s:%u timeout %lums %s", (unsigned long)attempts, target_host(), target_port(),
 		(unsigned long)s_config.timeout_ms, s_blocking ? "blocking" : "nonblocking");
 }
 
@@ -298,13 +260,13 @@ static bool connect_wait(u32 elapsed_ms, u32 timeout_ms)
 
 static void run_one(void)
 {
-	diag_logf("#%lu %s:%u", (unsigned long)(s_run.done + 1), s_config.host, s_config.port);
+	diag_logf("#%lu %s:%u", (unsigned long)(s_run.done + 1), target_host(), target_port());
 
 	platform_select_top();
 	printf("\x1b[17;2Hstatus    %-36.36s", s_blocking ? "connecting (blocking, no cancel)" : "connecting");
 	platform_flush_screen();
 
-	net_tcp_probe(s_config.host, s_config.port, s_config.timeout_ms, s_blocking, connect_wait, &s_last);
+	net_tcp_probe(target_host(), target_port(), s_config.timeout_ms, s_blocking, connect_wait, &s_last);
 	s_have_result = true;
 	s_run.done++;
 
@@ -331,16 +293,6 @@ static void run_one(void)
 	}
 }
 
-const char *net_harness_host(void)
-{
-	return s_config.host;
-}
-
-u16 net_harness_port(void)
-{
-	return s_config.port;
-}
-
 u32 net_harness_timeout_ms(void)
 {
 	return s_config.timeout_ms;
@@ -364,14 +316,14 @@ void net_harness_update(u32 keys_down, u32 keys_held)
 	} else if (keys_down & KEY_R) {
 		start_run(s_config.attempts);
 	} else if (keys_down & KEY_X) {
-		edit_host();
+		ui_profile_edit_host();
 	} else if (keys_down & KEY_Y) {
-		edit_port();
+		ui_profile_edit_port();
 	} else if (keys_down & KEY_L) {
 		s_blocking = !s_blocking;
 		diag_logf("connect mode %s (this session only)", s_blocking ? "blocking" : "nonblocking");
 	} else if (keys_down & (KEY_DLEFT | KEY_DRIGHT)) {
-		rdp_probe_cycle_size((keys_down & KEY_DRIGHT) ? 1 : -1);
+		ui_profile_step((keys_down & KEY_DRIGHT) ? 1 : -1);
 	} else if ((keys_down & (KEY_DUP | KEY_DDOWN)) && platform_is_new_3ds()) {
 		/* 268 MHz without the L2 cache approximates an Old 3DS's CPU (T08). */
 		platform_set_fast_cpu(!platform_fast_cpu());
