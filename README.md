@@ -66,7 +66,6 @@ Builds the pinned FreeRDP and OpenSSL with the minimal profile from `cmake/freer
 
 ```sh
 ./scripts/avc420-capture-build.sh   # Linux FreeRDP with the graphics pipeline, and the capture client
-./scripts/avc420-capture-windows.sh # the capture client as one Windows .exe (MinGW-w64), for a stock Windows PC
 ./scripts/avc420-loopback.sh        # capture AVC420 from FreeRDP's shadow server on Xvfb
 make -C tests/avc420-host           # the reference decoder and the stream tools' self-test
 make -C tests/mvd-3ds               # mvd-test.3dsx, the New 3DS decoder test (devkitARM)

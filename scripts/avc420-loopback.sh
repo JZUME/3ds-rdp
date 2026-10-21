@@ -73,11 +73,10 @@ pids+=($!)
 sleep 2
 
 echo "capturing ${DURATION} s of ${SIZE} from the shadow server"
-"${CAPTURE}" --out "${OUT_DIR}/capture" --seconds "${DURATION}" --name loopback --no-activity \
-	/v:127.0.0.1:"${PORT}" /u:capture /p:capture \
+AVC420_CAPTURE_DIR="${OUT_DIR}/capture" AVC420_CAPTURE_SECONDS="${DURATION}" \
+	"${CAPTURE}" /v:127.0.0.1:"${PORT}" /u:capture /p:capture \
 	/cert:ignore /sec:tls /size:"${SIZE}" /bpp:32 /gfx:AVC420 >"${LOGS}/client.log" 2>&1 || true
-cat "${OUT_DIR}/capture/summary.txt"
+tail -n 1 "${LOGS}/client.log"
 
-# The full report, and the same .h264 and .idx files the client wrote, from the raw commands.
-python3 "${ROOT}/scripts/avc420-extract.py" --out "${OUT_DIR}" --name loopback "${OUT_DIR}/capture/raw" |
+python3 "${ROOT}/scripts/avc420-extract.py" --out "${OUT_DIR}" --name loopback "${OUT_DIR}/capture" |
 	tee "${OUT_DIR}/report.txt"

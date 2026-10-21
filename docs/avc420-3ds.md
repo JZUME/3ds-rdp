@@ -39,8 +39,7 @@ The H.264 picture covers the whole surface; the client decodes all of it but cop
 | Path | What it does |
 | --- | --- |
 | [`scripts/avc420-capture-build.sh`](../scripts/avc420-capture-build.sh) | Builds the pinned FreeRDP for Linux with [`cmake/freerdp-avc420-capture.cmake`](../cmake/freerdp-avc420-capture.cmake): the minimal profile plus the graphics pipeline and H.264 through FFmpeg, shared, and the X11 shadow server. Then builds the capture client against it. Upstream is not modified |
-| [`tests/avc420-host/avc420_capture.c`](../tests/avc420-host/avc420_capture.c) | `avc420-capture`, for Linux and Windows: a FreeRDP client that decodes normally and records every surface command (codec, rectangles, the payload, when it reached the GDI, how long FreeRDP took over it) as one `.raw` file each, in the format of FreeRDP's `WITH_GFX_FRAME_DUMP`, and writes the AVC420 updates as `.h264` + `.idx` streams ready for the 3DS itself. Its session has no window, so by default it acts as a user for 75 s with keystrokes. FreeRDP's Sample client cannot do this: it turns client decoding off, so its GDI never sees a surface command. An update that does not decode is recorded anyway and the session goes on |
-| [`scripts/avc420-capture-windows.sh`](../scripts/avc420-capture-windows.sh) | Cross-compiles OpenSSL, FreeRDP (static, H.264 through Media Foundation, [`cmake/freerdp-avc420-capture-windows.cmake`](../cmake/freerdp-avc420-capture-windows.cmake)) and the capture client with MinGW-w64 into one `avc420-capture.exe`, zipped with `capture-windows.bat` (the three sizes in a row) and a README: a stock Windows machine needs nothing installed. Also a CI artifact |
+| [`tests/avc420-host/avc420_capture.c`](../tests/avc420-host/avc420_capture.c) | `avc420-capture`: a FreeRDP client that decodes normally and records every surface command (codec, rectangles, the payload, when it reached the GDI, how long FreeRDP took over it) as one `.raw` file each, in the format of FreeRDP's `WITH_GFX_FRAME_DUMP`. FreeRDP's Sample client cannot do this: it turns client decoding off, so its GDI never sees a surface command |
 | [`scripts/avc420-loopback.sh`](../scripts/avc420-loopback.sh) | A virtual X display with a scrolling terminal, the shadow server sharing it with AVC420 only, and the capture client connected for 12 s; then the extraction. Runs anywhere with Xvfb |
 | [`scripts/avc420-extract.py`](../scripts/avc420-extract.py) | Keeps the AVC420 commands, strips the metablocks and writes `<name>-<n>.h264` and `<name>-<n>.idx` per surface and size; reports profile, level, size and crop, reference frames, CABAC or CAVLC, slices and IDR spacing, update sizes and rates, the region rectangles and QPs, and FreeRDP's decode time |
 | [`tests/avc420-host/avc420_ref.c`](../tests/avc420-host/avc420_ref.c) | `avc420-ref`: the desktop reference. libavcodec on one thread, one update at a time; per-update decode time, whether each gave a picture at once, and the pictures `mvd-test` also saves (and the one before each) |
@@ -138,27 +137,30 @@ If they hold, the integration is a separate task: the `rdpgfx` channel in the 3D
 
 ## Hardware test procedure
 
-What runs where:
+You need a Linux PC on the same network as the Windows host, the New 3DS, and its SD card.
 
-| Step | Where | Needs |
-| --- | --- | --- |
-| Capture | Any machine that reaches the Windows host: a stock Windows 10 or 11 PC, or Linux | Windows: the `avc420-capture-windows` zip (CI artifact of [.github/workflows/avc420-capture-windows.yml](../.github/workflows/avc420-capture-windows.yml), or `scripts/avc420-capture-windows.sh`), nothing installed. Linux: `scripts/avc420-capture-build.sh` |
-| MVD run | The New 3DS | `mvd-test.3dsx` (CI artifact `mvd-test`, or `make -C tests/mvd-3ds`) |
-| Report, reference decode, comparison | Linux (or this repository's maintainers, from the files sent back) | Python 3, FFmpeg headers: `make -C tests/avc420-host` |
-
-1. **On the Windows host,** note the edition and build (`winver`), and the two group policies under *Computer Configuration → Administrative Templates → Windows Components → Remote Desktop Services → Remote Desktop Session Host → Remote Session Environment*: *Prioritize H.264/AVC 444 graphics mode for Remote Desktop Connections* and *Configure H.264/AVC hardware encoding for Remote Desktop Connections*. Leave them as they are for the first capture.
-2. **Capture.** On Windows, unzip the capture zip and double-click `capture-windows.bat`; give the host and user name, then the password and the certificate answer (Y) for each of the three sessions (400 × 240, 800 × 480, 1200 × 720). On Linux:
+1. **Build the tools on the PC:** `./scripts/avc420-capture-build.sh` (needs the FFmpeg and X11 development headers listed in the script) and `make -C tests/avc420-host`. Optionally run `./scripts/avc420-loopback.sh` (Xvfb and xterm) to check them.
+2. **On the Windows host,** note the edition and build, and the two group policies under *Computer Configuration → Administrative Templates → Windows Components → Remote Desktop Services → Remote Desktop Session Host → Remote Session Environment*: *Prioritize H.264/AVC 444 graphics mode for Remote Desktop Connections* and *Configure H.264/AVC hardware encoding for Remote Desktop Connections*. Leave them as they are for the first capture.
+3. **Capture each size** (the password is asked for on the terminal; nothing is written but the graphics):
 
    ```sh
-   tests/avc420-host/avc420-capture --out capture-800x480 --name win800x480 \
-     /v:HOST /u:USER /cert:tofu /gfx:AVC420 /size:800x480 /bpp:32
+   AVC420_CAPTURE_DIR=win-800x480 AVC420_CAPTURE_SECONDS=60 \
+     tests/avc420-host/avc420-capture /v:HOST /u:USER /cert:tofu \
+     /gfx:AVC420 /size:800x480 /bpp:32
    ```
 
-   and the same for the other sizes. The capture's session has no window, so it acts as a user itself for 75 s (Win+R, a Command Prompt, typed lines, `dir /s` scrolling for 12 s, the window maximised, restored and snapped left and right, then closed; `activity.txt` has the times), and nobody may use the account meanwhile: Windows moves a signed-in session to the capture and back afterwards. `--no-activity --seconds N` captures without it. Each `capture-<size>` folder has `summary.txt` (the codec mix), `streams/` (`.h264` and `.idx` per surface and size, the files `avc420-extract.py` would write) and `raw/` (every surface command). Keep streams under about 30 MB each: `mvd-test` loads a whole stream into the heap.
-3. **On the 3DS:** copy every `capture-*/streams/*.h264` and `.idx` (and, if wanted, the loopback ones from `.freerdp/avc420/loopback*/`, renamed apart) to `sdmc:/3ds/3ds-rdp/avc420/`, and `mvd-test.3dsx` to `sdmc:/3ds/`. Start it from the Homebrew Launcher, press **A**, and wait for `mvd: done` (**START** stops a stream early). The top screen shows every 30th picture: note whether it looks like the desktop and how the colours look.
-4. **Send back** (or keep, on Linux): the `capture-*` folders, `sdmc:/3ds/3ds-rdp/mvd-test.log`, and `sdmc:/3ds/3ds-rdp/avc420/*.mvd*`, with the Windows edition, build and policy states.
-5. **Analysis, on Linux:** for each stream, `scripts/avc420-extract.py --out streams --name win800x480 capture-800x480/raw` (the report for the [Windows table](#windows-streams); its `.h264` and `.idx` are identical to the capture's), `tests/avc420-host/avc420-ref streams/win800x480-0`, the 3DS's `.mvd*` files copied into `streams/`, then `scripts/avc420-compare.py streams/win800x480-0`. Fill the [MVD table](#mvd-on-a-new-3ds) from the log (`mvd … init`, the two summary lines per run) and the comparison.
-6. **Decide** against the [conditions](#conditions-to-revisit) and record the result here. If time allows, repeat 800 × 480 with *Prioritize H.264/AVC 444 graphics mode* enabled: it can change what Windows sends to an AVC420-only client.
+   During the 60 s: 10 s idle, open Notepad and type a line, scroll a long web page or document, drag a window slowly and then fast, and play 10 s of a video. Repeat for `400x240` and `1200x720`. If time allows, repeat 800 × 480 with *Prioritize H.264/AVC 444 graphics mode* enabled (it can change what Windows sends to an AVC420-only client).
+4. **Extract and decode on the PC:**
+
+   ```sh
+   scripts/avc420-extract.py --out streams --name win800 win-800x480 | tee streams/win800.txt
+   tests/avc420-host/avc420-ref streams/win800-0
+   ```
+
+   The report fills the [Windows table](#windows-streams). Keep streams under about 30 MB each: `mvd-test` loads a whole stream into the heap.
+5. **On the 3DS:** copy `streams/*.h264` and `streams/*.idx` (and the loopback ones from `.freerdp/avc420/loopback-*/`, if wanted) to `sdmc:/3ds/3ds-rdp/avc420/`, and `mvd-test.3dsx` (from `make -C tests/mvd-3ds`, or the CI artifact `mvd-test`) to `sdmc:/3ds/`. Start it from the Homebrew Launcher, press **A**, and wait for `mvd: done` (**START** stops a stream early). The top screen shows every 30th picture.
+6. **Back on the PC:** copy `sdmc:/3ds/3ds-rdp/mvd-test.log` and `sdmc:/3ds/3ds-rdp/avc420/*.mvd*` into `streams/`, then `scripts/avc420-compare.py streams/win800-0` for each stream. Fill the [MVD table](#mvd-on-a-new-3ds) from the log (`mvd … init`, the two summary lines per run) and the comparison.
+7. **Decide** against the [conditions](#conditions-to-revisit) and record the result here.
 
 ## Files
 
@@ -166,9 +168,8 @@ What runs where:
 | --- | --- |
 | `cmake/freerdp-avc420-capture.cmake` | Linux FreeRDP profile for the capture: graphics pipeline, H.264 through FFmpeg, shadow server |
 | `scripts/avc420-capture-build.sh` | Builds it and the capture client |
-| `cmake/freerdp-avc420-capture-windows.cmake`, `scripts/avc420-capture-windows.sh`, `.github/workflows/avc420-capture-windows.yml` | The capture client as one Windows `.exe` (MinGW-w64, static, Media Foundation), zipped with `capture-windows.bat` and a README |
 | `scripts/avc420-loopback.sh` | Loopback capture from the shadow server |
 | `scripts/avc420-extract.py` | Capture → `.h264` + `.idx`, and the stream report |
 | `scripts/avc420-compare.py` | MVD pictures against the reference |
-| `tests/avc420-host/` | `avc420-capture` (Makefile on Linux, CMakeLists.txt for the Windows build), `avc420-ref`, the self-test, and the Windows zip's `capture-windows.bat` and README |
+| `tests/avc420-host/` | `avc420-capture`, `avc420-ref` and the self-test |
 | `tests/mvd-3ds/` | `mvd-test.3dsx`, the New 3DS decoder test |
