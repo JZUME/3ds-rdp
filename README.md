@@ -42,6 +42,7 @@ make
 That produces `3ds-rdp.3dsx` (and `3ds-rdp.elf` / `3ds-rdp.smdh`) in the repository root, **without** FreeRDP: the RDP probe is disabled in this build. For the full client use the FreeRDP 3DS cross-build below.
 
 ```sh
+make cia                # also build the installable 3ds-rdp.cia (see below)
 make clean              # remove build outputs
 make toolchain-info     # print compiler and dkp package versions
 make -C tests/view-host # host test of the desktop presentation (Linux, any C compiler)
@@ -50,9 +51,20 @@ make -C tests/config-host # host test of profiles and certificate decisions (Lin
 
 The version the app shows (top screen, **Settings**, the log banner) is the short commit hash, or `dev` outside a git checkout. Set it with `make APP_VERSION=1.2.3`.
 
+### Installable CIA
+
+```sh
+./scripts/cia-tools.sh  # once: installs the pinned makerom and bannertool into $DEVKITPRO/tools/bin
+make cia
+```
+
+`make cia` builds the `.3dsx` as usual and then `3ds-rdp.cia` from the same `.elf` and icon, with the HOME Menu banner in `cia/` (`banner.png`, `banner.wav`) and the title settings in [cia/3ds-rdp.rsf](cia/3ds-rdp.rsf). Install it with FBI or another CIA installer on a console with custom firmware; it then starts from the HOME Menu instead of the Homebrew Launcher. Profiles, saved certificates and the log stay in `sdmc:/3ds/3ds-rdp/`, shared with the `.3dsx`. A New 3DS or New 2DS XL runs it in the 124 MB memory mode; an Old console in the 64 MB mode. The title ID is `000400000F3D5200`. The CIA's version is `APP_VERSION` when that is a release number such as `0.1.0`, otherwise `0.0.0`.
+
+For the full client, set `BUILD_CIA=1` when running `./scripts/freerdp-3ds-build.sh` (below). CI builds and uploads the `.cia` alongside the `.3dsx`.
+
 ### Releases
 
-Publishing a release on GitHub runs [.github/workflows/release.yml](.github/workflows/release.yml): it builds the full client (the FreeRDP cross-build below) with the release tag as its version, dropping a leading `v` (tag `v0.1.0` reports `0.1.0`), and attaches `3ds-rdp.3dsx` to the release.
+Publishing a release on GitHub runs [.github/workflows/release.yml](.github/workflows/release.yml): it builds the full client (the FreeRDP cross-build below) with the release tag as its version, dropping a leading `v` (tag `v0.1.0` reports `0.1.0`), and attaches `3ds-rdp.3dsx` and `3ds-rdp.cia` to the release.
 
 ### FreeRDP desktop reference build
 

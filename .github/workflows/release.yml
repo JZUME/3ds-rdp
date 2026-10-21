@@ -2,7 +2,7 @@ name: Release
 
 # Publishing a GitHub release builds the app with the FreeRDP backend, reports
 # the release tag as its version (a leading "v" is dropped: v0.1.0 is 0.1.0),
-# and attaches 3ds-rdp.3dsx to the release.
+# and attaches 3ds-rdp.3dsx and 3ds-rdp.cia to the release.
 on:
   release:
     types: [published]
@@ -20,19 +20,25 @@ jobs:
       - name: Record toolchain
         run: ./scripts/print-toolchain.sh
 
+      - name: Install makerom and bannertool
+        run: |
+          apt-get update && apt-get install -y --no-install-recommends ca-certificates curl unzip
+          ./scripts/cia-tools.sh
+
       - name: Cross-build OpenSSL, WinPR and FreeRDP, link the app
         # bash for pipefail, so tee does not hide a failed build
         shell: bash
         env:
           TAG: ${{ github.event.release.tag_name }}
-        run: APP_VERSION="${TAG#v}" ./scripts/freerdp-3ds-build.sh | tee freerdp-3ds-report.txt
+        run: APP_VERSION="${TAG#v}" BUILD_CIA=1 ./scripts/freerdp-3ds-build.sh | tee freerdp-3ds-report.txt
 
-      - name: Upload .3dsx and report
+      - name: Upload .3dsx, .cia and report
         uses: actions/upload-artifact@v4
         with:
           name: release
           path: |
             3ds-rdp.3dsx
+            3ds-rdp.cia
             freerdp-3ds-report.txt
 
   publish:
@@ -41,13 +47,13 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Download .3dsx
+      - name: Download .3dsx and .cia
         uses: actions/download-artifact@v4
         with:
           name: release
 
-      - name: Attach .3dsx to the release
+      - name: Attach .3dsx and .cia to the release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$TAG" 3ds-rdp.3dsx --clobber --repo "$GITHUB_REPOSITORY"
+        run: gh release upload "$TAG" 3ds-rdp.3dsx 3ds-rdp.cia --clobber --repo "$GITHUB_REPOSITORY"
