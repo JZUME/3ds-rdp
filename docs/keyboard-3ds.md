@@ -7,11 +7,11 @@
 
 ## Tabs
 
-Since T11 the tab bar has four tabs, **Keys** (this keyboard, renamed to fit), **Pad**, **Touch** and **Logs**, and shows the modifiers as initials when their names do not fit: see [touch-3ds.md](touch-3ds.md).
+Since T11 the tab bar has four tabs, **Keys** (this keyboard, renamed to fit), **Pad**, **Touch** and **Logs**, and shows the modifiers as initials when their names do not fit: see [touch-3ds.md](touch-3ds.md). T13 adds a fifth, **Hosts**, with the connection profiles ([profiles-3ds.md](profiles-3ds.md)): the app now starts on it, and showing the desktop switches from it to **Keys**.
 
 | Tab | Shows | Notes |
 | --- | --- | --- |
-| **Keyboard** (default) | The keyboard | Keys reach the host only while the desktop is on the top screen; otherwise the tab bar says `no desktop` and the labels are grey. The **Fn**/**abc** page key still works |
+| **Keyboard** | The keyboard | Keys reach the host only while the desktop is on the top screen; otherwise the tab bar says `no desktop` and the labels are grey. The **Fn**/**abc** page key still works |
 | **Logs** | The session panel and the diag log, as in T08 | Three rows shorter than before: the tab bar takes the top 24 pixels |
 
 The tab bar also shows the modifiers that are down, in both tabs: blue for latched, orange for locked.

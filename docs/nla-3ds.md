@@ -56,6 +56,8 @@ There is no automatic retry. Each wrong password counts towards the host's accou
 
 ## Certificate decision path
 
+T13 replaces this path: the client now says why a certificate is not trusted, can save the decision, and has a CA file. See [profiles-3ds.md](profiles-3ds.md#certificates). The table below is T06's.
+
 FreeRDP checks the server certificate with OpenSSL (chain and host name), then against its certificate store under `ConfigPath` (`/3ds/3ds-rdp/server/<host>_<port>.pem`). Only if neither accepts it does it call the client. The client never writes to the store and has no accept-all setting.
 
 | Case | What happens | `cert` line on screen and in the summary |

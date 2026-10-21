@@ -1,6 +1,6 @@
 # Network and diagnostics harness (T02)
 
-The `.3dsx` contains a TCP probe used to check 3DS networking before FreeRDP is added. It resolves a configured host, opens a TCP connection, shuts it down and closes it, and logs each stage with timing and memory figures. It does not send any data or implement a protocol.
+The `.3dsx` contains a TCP probe used to check 3DS networking before FreeRDP is added. Since T13 it probes the host and port of the selected connection profile ([profiles-3ds.md](profiles-3ds.md)). It resolves a configured host, opens a TCP connection, shuts it down and closes it, and logs each stage with timing and memory figures. It does not send any data or implement a protocol.
 
 ## Controls
 
@@ -9,18 +9,18 @@ The `.3dsx` contains a TCP probe used to check 3DS networking before FreeRDP is 
 | **A** | Probe once |
 | **R** | Run `attempts` probes back to back, then print a summary |
 | **B** | Cancel the connect in progress (non-blocking mode) and stop the run |
-| **X** | Edit host (software keyboard) |
-| **Y** | Edit port (number pad) |
+| **X** | Edit the selected profile's host (software keyboard); with no profile yet, add one |
+| **Y** | Edit the selected profile's port (number pad) |
 | **L** | Toggle connect mode (non-blocking / blocking) for this session only |
-| **SELECT** | RDP probe to the same host and port: asks for credentials, then connects through FreeRDP with NLA into a session (T05, T06, [nla-3ds.md](nla-3ds.md)) that receives classic graphics (T07, [graphics-3ds.md](graphics-3ds.md)). Only in the build from `scripts/freerdp-3ds-build.sh` |
-| **←** / **→** | Desktop size the RDP probe asks for: 400 × 240, 640 × 480, 800 × 480, 800 × 600, 1024 × 768. Kept until the app exits |
+| **SELECT** | RDP connection to the selected profile: asks for the password, then connects through FreeRDP with NLA into a session (T05, T06, [nla-3ds.md](nla-3ds.md)) that receives classic graphics (T07, [graphics-3ds.md](graphics-3ds.md)). Only in the build from `scripts/freerdp-3ds-build.sh` |
+| **←** / **→** | Select the previous or next connection profile (T13). The desktop size is now the profile's **Size** |
 | **START** | Exit |
 
 The top screen shows the configuration, the last result and run progress. While a non-blocking connect is waiting, its status line counts up to the timeout. If the counter stops moving, a socket call has stalled. The bottom screen shows the log as it is written.
 
 ## Configuration
 
-Settings live in `sdmc:/3ds/3ds-rdp/net-test.cfg`. Editing the host or port on the console rewrites the file. You can also create it on a PC:
+Settings live in `sdmc:/3ds/3ds-rdp/net-test.cfg`. Since T13 the app only reads it: the host and port are the selected profile's, kept in `profiles.cfg`. The first time the app starts without `profiles.cfg`, a `host` and `port` found here become the first profile. You can create the file on a PC:
 
 ```ini
 host=192.168.1.20
@@ -31,8 +31,8 @@ attempts=10
 
 | Key | Default | Range |
 | --- | --- | --- |
-| `host` | empty (must be set) | host name or IPv4 address |
-| `port` | `3389` | 1–65535 |
+| `host` | empty | host name or IPv4 address; read once, for the first profile |
+| `port` | `3389` | 1–65535; read once, with `host` |
 | `timeout_ms` | `5000` | 500–30000, connect stage only |
 | `attempts` | `10` | 1–100, used by **R** |
 

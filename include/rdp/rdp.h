@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#include "config/profiles.h"
 #include "rdp/layout.h"
 #include "rdp/region.h"
 
@@ -19,6 +20,10 @@
  * Credentials are collected before the connection starts and handed to
  * FreeRDP's settings in rdp_start(), which wipes the caller's password. They
  * are never logged or written to the SD card.
+ *
+ * T13 checks an untrusted server certificate again to say why it is not
+ * trusted, offers to save the decision (rdp/trust.h), and ends each failed
+ * connection with a category the user can act on (rdp_failure).
  *
  * Graphics (T07) are classic bitmap updates and drawing orders painted by
  * FreeRDP's software GDI into an RGB565 surface of the negotiated desktop
@@ -67,20 +72,49 @@ typedef enum {
 
 typedef enum {
 	RDP_CERT_REJECT,
-	/* Until the app exits: kept in memory only, nothing is written to the store. */
+	/* Until the app exits: kept in memory only. */
 	RDP_CERT_ACCEPT,
+	/* Saved on the SD card as well (T13); only when the prompt allows it (can_save). */
+	RDP_CERT_ACCEPT_SAVE,
 } rdp_cert_decision;
 
 typedef struct {
 	bool mismatch; /* name does not match the host */
-	bool is_pem;   /* fingerprint holds a PEM certificate, not a hash */
+	u32 problems;  /* RDP_CERT_* (rdp/trust.h), the name mismatch included */
+	bool can_save; /* the prompt may offer RDP_CERT_ACCEPT_SAVE */
+	bool known;    /* accepted or saved before, but now outside its dates */
 	u16 port;
 	char host[RDP_HOST_MAX];
 	char common_name[RDP_NAME_MAX];
 	char subject[RDP_NAME_MAX];
 	char issuer[RDP_NAME_MAX];
-	char fingerprint[RDP_FINGERPRINT_MAX];
+	char not_before[24];
+	char not_after[24];
+	char fingerprint[RDP_FINGERPRINT_MAX]; /* SHA-256, colon-separated hex */
 } rdp_cert_info;
+
+/*
+ * Why a connection ended, in terms the user can act on (T13). The note in
+ * rdp_status says more; rdp_failure_title() and rdp_failure_hint() give
+ * the words for the screen.
+ */
+typedef enum {
+	RDP_FAILURE_NONE,         /* still running, or a session that ended cleanly */
+	RDP_FAILURE_SETUP,        /* the client could not set up the connection */
+	RDP_FAILURE_DNS,          /* host name not found */
+	RDP_FAILURE_NETWORK,      /* no Wi-Fi, unreachable, timed out, refused */
+	RDP_FAILURE_SECURITY,     /* the host would not use NLA */
+	RDP_FAILURE_TLS,          /* TLS handshake failed */
+	RDP_FAILURE_CERT_REJECTED, /* the user (or a faulty certificate) said no */
+	RDP_FAILURE_CERT_CHANGED, /* a different certificate from the one known */
+	RDP_FAILURE_PASSWORD,     /* wrong user name or password */
+	RDP_FAILURE_LOGON,        /* any other logon refusal: locked, disabled, not allowed */
+	RDP_FAILURE_CANCELLED,    /* the user aborted before the session */
+	RDP_FAILURE_SERVER,       /* the host ended or refused the session */
+	RDP_FAILURE_LOST,         /* the connection dropped */
+	RDP_FAILURE_OTHER,
+	RDP_FAILURE_COUNT,
+} rdp_failure;
 
 typedef struct {
 	char host[RDP_HOST_MAX];
@@ -187,6 +221,9 @@ typedef struct {
 	bool cert_pending;      /* waiting for rdp_decide_certificate() */
 	rdp_cert_info cert;
 	char cert_result[48];   /* how the server certificate was decided */
+	bool cert_changed;      /* rejected as changed: cert holds the new one */
+	bool cert_changed_saved; /* the old one is saved on the SD card (not only for this run) */
+	char cert_old_fingerprint[RDP_FINGERPRINT_MAX];
 	u32 wait_ms;            /* time spent waiting for the user inside the stages */
 	char security[32];      /* negotiated protocol, once known */
 	u32 connect_ms;         /* start to session, without wait_ms; 0 if not connected */
@@ -195,11 +232,17 @@ typedef struct {
 	u32 error;              /* freerdp_get_last_error() at the end */
 	char error_name[64];
 	char note[96];          /* why the last stage stopped, in our words */
+	rdp_failure failure;    /* once finished (T13) */
 	u32 elapsed_ms;
 	rdp_graphics graphics;
 } rdp_status;
 
 const char *rdp_stage_name(rdp_stage stage);
+
+/* "Wrong user name or password" and similar: one line of at most 40 characters. */
+const char *rdp_failure_title(rdp_failure failure);
+/* What to try next: at most 2 lines of 48 characters, split at '\n'. */
+const char *rdp_failure_hint(rdp_failure failure);
 
 /* "FreeRDP 3.32.2, OpenSSL 3.5.9" or similar. */
 const char *rdp_backend_version(void);
@@ -331,14 +374,15 @@ void rdp_wipe(void *buffer, size_t size);
  * build (plain `make`) rdp_probe_available() is false and nothing starts.
  * Once the session paints, it shows the desktop on the top screen and
  * turns the 3DS buttons into pointer and keyboard input (T08).
+ *
+ * T13: it connects to a profile (host, port, user, desktop size) and asks
+ * for the password each time. After the connection ends, A connects to the
+ * same profile again.
  */
 bool rdp_probe_available(void);
 const char *rdp_probe_backend(void);
 bool rdp_probe_active(void);
-void rdp_probe_start(const char *host, u16 port, u32 timeout_ms);
-/* Step through the desktop sizes the probe asks for; "400x240" first. */
-void rdp_probe_cycle_size(int step);
-const char *rdp_probe_size_name(void);
+void rdp_probe_start(const profile *target, u32 timeout_ms);
 /*
  * Returns false once the probe has ended and the caller owns the top
  * screen again (it is cleared: redraw everything).
