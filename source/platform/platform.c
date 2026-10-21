@@ -153,6 +153,27 @@ u8 platform_wifi_bars(void)
 	return osGetWifiStrength();
 }
 
+/* Only the low 20 bits count. Any app can ask for any salt: this only keeps the value apart from other apps' hashes. */
+#define SECRET_SALT 0x3D5DBu
+
+bool platform_console_secret(u8 out[PLATFORM_SECRET_SIZE])
+{
+	u64 hash = 0;
+	bool ok;
+
+	if (R_FAILED(cfguInit())) {
+		return false;
+	}
+	ok = R_SUCCEEDED(CFGU_GenHashConsoleUnique(SECRET_SALT, &hash)) && hash != 0;
+	cfguExit();
+	for (int i = 0; i < PLATFORM_SECRET_SIZE; i++) {
+		out[i] = ok ? (u8)(hash >> (8 * i)) : 0;
+	}
+	/* Not optimised away: the compiler cannot see the caller is done with it. */
+	*(volatile u64 *)&hash = 0;
+	return ok;
+}
+
 void platform_select_top(void)
 {
 	consoleSelect(&s_top);

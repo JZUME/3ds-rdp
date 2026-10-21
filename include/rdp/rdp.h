@@ -19,7 +19,8 @@
  *
  * Credentials are collected before the connection starts and handed to
  * FreeRDP's settings in rdp_start(), which wipes the caller's password. They
- * are never logged or written to the SD card.
+ * are never logged. A password reaches the SD card only sealed, when the
+ * user turned saved passwords on (T19, rdp/passwords.h).
  *
  * T13 checks an untrusted server certificate again to say why it is not
  * trusted, offers to save the decision (rdp/trust.h), and ends each failed
@@ -451,6 +452,10 @@ void rdp_wipe(void *buffer, size_t size);
  * T13: it connects to a profile (host, port, user, desktop size) and asks
  * for the password each time. After the connection ends, A connects to the
  * same profile again.
+ *
+ * T19: with saved passwords on, a profile's saved password is used instead
+ * of the keyboard, and a lost session is connected to again on its own a
+ * few times. A saved password the host refuses is never retried.
  */
 bool rdp_probe_available(void);
 const char *rdp_probe_backend(void);

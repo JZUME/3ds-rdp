@@ -39,7 +39,7 @@ jobs:
         run: make -C tests/view-host
 
   config-host:
-    # The connection profiles, saved certificate decisions and certificate checks (T13) on Linux, with ASan and UBSan.
+    # The connection profiles, saved certificate decisions, certificate checks (T13) and saved passwords (T19) on Linux, with ASan and UBSan.
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
