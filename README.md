@@ -61,4 +61,4 @@ More detail on the port, the controls and the hardware test procedures is in [do
 
 ---
 
-This project was vibe coded.
+This project was vibe coded as a personal experiment of setting agents tasks in an agile setup. This will be maintained as I have a genuine use-case for it, but other than overseeing the design and architecture I did not write the code for it.
