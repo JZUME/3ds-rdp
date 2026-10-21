@@ -15,6 +15,23 @@ Download `3ds-rdp.3dsx` or `3ds-rdp.cia` from the [latest release](https://githu
 
 Settings, profiles and logs are kept in `sdmc:/3ds/3ds-rdp/`.
 
+## Controls
+
+Add a host on the lower screen's **Hosts** tab, then press **SELECT** (or touch **Connect**) to connect. Once the desktop is shown:
+
+| 3DS | Remote desktop |
+| --- | --- |
+| Circle Pad | Move the pointer |
+| **A** / **B** | Left / right button (hold to drag) |
+| **L** / **R** | Wheel up / down |
+| D-pad | Arrow keys |
+| **X** | Type text on the system keyboard (a new line is Enter) |
+| **Y** | Zoom: the whole desktop (fit) or one to one, following the pointer |
+| **SELECT** | Switch to the status screen and back |
+| **START** | Disconnect |
+
+The lower screen's **Keys**, **Pad** and **Touch** tabs give you a PC keyboard with sticky modifiers, a trackpad and direct touch on a copy of the desktop.
+
 ## Build
 
 You need [devkitPro pacman](https://devkitpro.org/wiki/devkitPro_pacman) with the `3ds-dev` group and GNU Make. On Debian or Ubuntu:
