@@ -13,6 +13,15 @@
  * ended, the screen says why in plain words (T13); A connects to the same
  * profile again and B closes.
  *
+ * T19: with Passwords on (Settings), a profile's saved password is used
+ * without the keyboard, and the password prompt offers Remember: the
+ * password is sealed at once and saved only once the connection is made.
+ * A session that ends as Connection lost is connected to again on its own,
+ * with the saved password, up to RETRY_MAX times with a countdown that B
+ * or START cancels; a failure to reach the host during those attempts
+ * counts towards them, anything else stops them. A saved password the host
+ * refuses is never tried again on its own: X forgets it and asks, A asks.
+ *
  * T18: on a New 3DS a host that refuses classic graphics is connected to
  * with the graphics pipeline, and the probe turns on 804 MHz and the L2
  * cache for that session, whatever the Settings tab says; the setting is
@@ -29,6 +38,7 @@
 #include "graphics/status.h"
 #include "platform/platform.h"
 #include "config/known_hosts.h"
+#include "rdp/passwords.h"
 #include "rdp/rdp.h"
 #include "rdp/trust.h"
 #include "rdp_view.h"
@@ -58,6 +68,31 @@ static u8 s_wifi_min;
 static char s_last_user[RDP_USER_MAX];
 /* 804 MHz and the L2 cache were turned on for a graphics pipeline session (T18). */
 static bool s_cpu_raised;
+
+/* Automatic reconnects after a lost session (T19), and the wait before each. */
+#define RETRY_MAX 3
+static const u32 s_retry_delay_s[RETRY_MAX] = { 5, 10, 20 };
+
+/* Where the password comes from (T19). */
+typedef enum {
+	ASK_SAVED,      /* the saved one if there is one, otherwise the keyboard */
+	ASK_TYPE,       /* the keyboard, whatever is saved: after the host refused the saved one */
+	ASK_SAVED_ONLY, /* an automatic reconnect: the saved one, or no connection */
+} ask_mode;
+
+typedef enum {
+	GOT_NOTHING,
+	GOT_TYPED,
+	GOT_SAVED,
+} got_password;
+
+/* This connection used the saved password, and the host refused it. */
+static bool s_saved_used;
+static bool s_refused;
+/* Automatic reconnects since the last session was made, or the user last connected. */
+static u32 s_retries;
+/* When the next one starts; 0 while none is counting down. */
+static u64 s_retry_at_ms;
 
 bool rdp_probe_available(void)
 {
@@ -237,14 +272,24 @@ static void draw_outcome(const rdp_status *st)
 			(unsigned long)(mem.heap_used / 1024), (unsigned long)(s_heap_peak / 1024));
 	}
 	clear_rows(y, ROW_LAST - 2);
-	if (s_forgot) {
+	if (s_refused) {
+		row(ROW_LAST - 1, "Saved password refused: X forget it, A type it");
+	} else if (s_forgot) {
 		row(ROW_LAST - 1, "Old certificate forgotten: A to review the new one.");
 	} else if (forgettable) {
 		row(ROW_LAST - 1, "Renewed on purpose? Y forgets the old one.");
 	} else {
 		row(ROW_LAST - 1, "%s", "");
 	}
-	row(ROW_LAST, "A connect again   B close");
+	if (s_retry_at_ms != 0) {
+		u64 now = diag_now_ms();
+		u32 left = s_retry_at_ms > now ? (u32)((s_retry_at_ms - now + 999) / 1000) : 0;
+
+		row(ROW_LAST, "Reconnecting in %lu s (%lu of %d)   B cancel", (unsigned long)left,
+			(unsigned long)s_retries + 1, RETRY_MAX);
+	} else {
+		row(ROW_LAST, "A connect again   B close");
+	}
 }
 
 static void draw_stages(const rdp_status *st)
@@ -458,15 +503,32 @@ static void report(const rdp_status *st)
 /*
  * The system keyboard, before anything connects, so the server's CredSSP
  * exchange never waits on typing. A profile with a user name only asks for
- * the password. "DOMAIN\user" and "user@domain" work; a local account is
- * just its name.
+ * the password, or takes the saved one (T19). "DOMAIN\user" and
+ * "user@domain" work; a local account is just its name.
+ *
+ * With Passwords on and a user name in the profile, the prompt has a
+ * Remember button: *remember is set, and the caller seals the password.
  */
-static bool ask_credentials(const profile *target, rdp_credentials *credentials)
+static got_password ask_credentials(const profile *target, rdp_credentials *credentials, ask_mode mode,
+	bool *remember)
 {
 	char hint[64];
 	SwkbdState kbd;
+	SwkbdButton pressed;
+	bool offer = passwords_enabled() && target->user[0] != '\0';
 
 	memset(credentials, 0, sizeof(*credentials));
+	*remember = false;
+
+	if (mode != ASK_TYPE && target->user[0] != '\0' &&
+		passwords_get(target, credentials->password, sizeof(credentials->password)) == PASSWORD_FOUND) {
+		snprintf(credentials->user, sizeof(credentials->user), "%s", target->user);
+		return GOT_SAVED;
+	}
+	rdp_wipe(credentials->password, sizeof(credentials->password));
+	if (mode == ASK_SAVED_ONLY) {
+		return GOT_NOTHING;
+	}
 
 	if (target->user[0] != '\0') {
 		snprintf(credentials->user, sizeof(credentials->user), "%s", target->user);
@@ -476,28 +538,40 @@ static bool ask_credentials(const profile *target, rdp_credentials *credentials)
 		swkbdSetInitialText(&kbd, s_last_user);
 		swkbdSetValidation(&kbd, SWKBD_NOTBLANK_NOTEMPTY, 0, 0);
 		if (swkbdInputText(&kbd, credentials->user, sizeof(credentials->user)) != SWKBD_BUTTON_CONFIRM) {
-			return false;
+			return GOT_NOTHING;
 		}
 		snprintf(s_last_user, sizeof(s_last_user), "%s", credentials->user);
 	}
 
 	snprintf(hint, sizeof(hint), "Password for %.40s", credentials->user);
-	swkbdInit(&kbd, SWKBD_TYPE_WESTERN, 2, RDP_PASSWORD_MAX - 1);
+	swkbdInit(&kbd, SWKBD_TYPE_WESTERN, offer ? 3 : 2, RDP_PASSWORD_MAX - 1);
+	if (offer) {
+		/* Saving takes its own button: Connect stays where it always was, on the right. */
+		swkbdSetButton(&kbd, SWKBD_BUTTON_LEFT, "Cancel", false);
+		swkbdSetButton(&kbd, SWKBD_BUTTON_MIDDLE, "Remember", true);
+		swkbdSetButton(&kbd, SWKBD_BUTTON_RIGHT, "Connect", true);
+	}
 	swkbdSetHintText(&kbd, hint);
 	swkbdSetPasswordMode(&kbd, SWKBD_PASSWORD_HIDE_DELAY);
 	swkbdSetValidation(&kbd, SWKBD_NOTEMPTY, 0, 0);
-	if (swkbdInputText(&kbd, credentials->password, sizeof(credentials->password)) != SWKBD_BUTTON_CONFIRM) {
-		rdp_wipe(credentials->password, sizeof(credentials->password));
-		return false;
+	/* The keyboard's shared memory is cleared before it is freed (T19). */
+	platform_secret_input(true);
+	pressed = swkbdInputText(&kbd, credentials->password, sizeof(credentials->password));
+	diag_logf("rdp: keyboard memory %s after the password", platform_secret_input(false) ? "cleared" : "NOT cleared");
+	if (pressed == SWKBD_BUTTON_RIGHT || (offer && pressed == SWKBD_BUTTON_MIDDLE)) {
+		*remember = offer && pressed == SWKBD_BUTTON_MIDDLE;
+		return GOT_TYPED;
 	}
-	return true;
+	rdp_wipe(credentials->password, sizeof(credentials->password));
+	return GOT_NOTHING;
 }
 
-void rdp_probe_start(const profile *target, u32 timeout_ms)
+static void connect_profile(const profile *target, u32 timeout_ms, ask_mode mode)
 {
 	rdp_credentials credentials;
 	rdp_status st;
-	bool ok;
+	got_password got;
+	bool remember;
 
 	if (s_active) {
 		return;
@@ -506,13 +580,23 @@ void rdp_probe_start(const profile *target, u32 timeout_ms)
 		diag_logf("set a host first (Hosts tab or X)");
 		return;
 	}
-	ok = ask_credentials(target, &credentials);
+	got = ask_credentials(target, &credentials, mode, &remember);
 	/* The system keyboard drew over the lower screen. */
-	ui_redraw();
-	if (!ok) {
-		diag_logf("rdp probe cancelled at credentials");
+	if (got != GOT_SAVED) {
+		ui_redraw();
+	}
+	if (got == GOT_NOTHING) {
+		diag_logf("%s", mode == ASK_SAVED_ONLY ? "rdp: no saved password: not reconnected"
+						   : "rdp probe cancelled at credentials");
 		return;
 	}
+	/* Sealed now, saved once the connection is made: never a password the host refused. */
+	if (!remember || !passwords_hold(target, credentials.password)) {
+		passwords_release();
+	}
+	s_saved_used = got == GOT_SAVED;
+	s_refused = false;
+	s_retry_at_ms = 0;
 
 	s_profile = *target;
 	memset(&s_target, 0, sizeof(s_target));
@@ -545,6 +629,51 @@ void rdp_probe_start(const profile *target, u32 timeout_ms)
 	rdp_wipe(&credentials, sizeof(credentials));
 	rdp_get_status(&st);
 	draw(&st);
+}
+
+void rdp_probe_start(const profile *target, u32 timeout_ms)
+{
+	/* The user connected: the automatic attempts start again from none. */
+	s_retries = 0;
+	connect_profile(target, timeout_ms, ASK_SAVED);
+}
+
+/* A drop the network caused: the host may be back once the Wi-Fi is (T19). */
+static bool transport_failure(rdp_failure failure)
+{
+	return failure == RDP_FAILURE_LOST || failure == RDP_FAILURE_NETWORK || failure == RDP_FAILURE_DNS;
+}
+
+/*
+ * The connection has ended: refuse to try a saved password again that the
+ * host refused, or count down to an automatic reconnect after a lost
+ * session (T19). The first needs Connection lost; the attempts after it
+ * go on while the host cannot be reached, RETRY_MAX in all.
+ */
+static void plan_after(const rdp_status *st)
+{
+	if (s_saved_used && (st->failure == RDP_FAILURE_PASSWORD || st->failure == RDP_FAILURE_LOGON)) {
+		s_refused = true;
+		diag_logf("passwords: the host refused the saved password for %s@%s:%u: not tried again", s_profile.user,
+			s_profile.host, s_profile.port);
+		return;
+	}
+	if (!(st->failure == RDP_FAILURE_LOST || (s_retries > 0 && transport_failure(st->failure)))) {
+		return;
+	}
+	if (!passwords_saved(&s_profile)) {
+		if (s_retries == 0) {
+			diag_logf("rdp: no saved password for this profile: A connects again");
+		}
+		return;
+	}
+	if (s_retries >= RETRY_MAX) {
+		diag_logf("rdp: %d automatic reconnects made: A connects again", RETRY_MAX);
+		return;
+	}
+	s_retry_at_ms = diag_now_ms() + (u64)s_retry_delay_s[s_retries] * 1000;
+	diag_logf("rdp: reconnecting in %lu s, attempt %lu of %d", (unsigned long)s_retry_delay_s[s_retries],
+		(unsigned long)s_retries + 1, RETRY_MAX);
 }
 
 /* The CPU speed the Settings tab chose, after a graphics pipeline session (T18). */
@@ -590,6 +719,13 @@ bool rdp_probe_update(u32 keys_down, u32 keys_held, u32 keys_up)
 
 	sample_heap();
 	rdp_get_status(&st);
+	/* Logged on: a password typed with Remember was right, and the next drop gets every attempt again (T19). */
+	if (st.connected) {
+		if (passwords_holding()) {
+			passwords_commit();
+		}
+		s_retries = 0;
+	}
 	if (!st.finished) {
 		u8 bars = platform_wifi_bars();
 
@@ -625,14 +761,42 @@ bool rdp_probe_update(u32 keys_down, u32 keys_held, u32 keys_up)
 			report(&st);
 			rdp_view_report();
 			s_reported = true;
+			/* Not connected: a password held to be remembered is never saved. */
+			passwords_release();
+			plan_after(&st);
 		}
-		if ((keys_down & KEY_Y) && st.cert_changed && !s_forgot &&
+		if (s_retry_at_ms != 0 && (keys_down & (KEY_B | KEY_START))) {
+			s_retry_at_ms = 0;
+			diag_logf("rdp: automatic reconnect cancelled");
+		} else if (s_retry_at_ms != 0 && !(keys_down & KEY_A) && diag_now_ms() >= s_retry_at_ms) {
+			profile again = s_profile;
+
+			s_retries++;
+			diag_logf("rdp: automatic reconnect %lu of %d", (unsigned long)s_retries, RETRY_MAX);
+			close_probe();
+			graphics_draw_status();
+			connect_profile(&again, s_target.timeout_ms, ASK_SAVED_ONLY);
+			return s_active;
+		} else if (s_refused && (keys_down & (KEY_X | KEY_A))) {
+			/* The saved password was refused: it is asked for, and X forgets the saved one first. */
+			profile again = s_profile;
+			u32 timeout_ms = s_target.timeout_ms;
+
+			if (keys_down & KEY_X) {
+				passwords_forget(&again);
+			}
+			close_probe();
+			graphics_draw_status();
+			s_retries = 0;
+			connect_profile(&again, timeout_ms, ASK_TYPE);
+			return s_active;
+		} else if ((keys_down & KEY_Y) && st.cert_changed && !s_forgot &&
 			known_fingerprint_valid(st.cert_old_fingerprint)) {
 			s_forgot = rdp_trust_forget(st.cert.host, st.cert.port);
 			diag_logf("cert for %s:%u %s", st.cert.host, st.cert.port,
 				s_forgot ? "forgotten: the next connection asks about the new one" : "not forgotten");
 		} else if (keys_down & KEY_A) {
-			/* Reconnect: the password is asked for again, as it was never kept. */
+			/* Reconnect: the saved password if there is one (T19), otherwise it is asked for again. */
 			profile again = s_profile;
 
 			close_probe();
@@ -684,6 +848,7 @@ void rdp_probe_shutdown(void)
 	rdp_abort();
 	rdp_finish();
 	restore_cpu();
+	passwords_release();
 	rdp_get_status(&st);
 	if (!s_reported) {
 		report(&st);

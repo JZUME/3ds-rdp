@@ -21,8 +21,13 @@ RDP_EXCLUDE	:=	rdp_stub.c
 # T08 profile: time FreeRDP's pixel copies and colour conversion (rdp_graphics.c).
 RDP_LDFLAGS	:=	-Wl,--wrap=freerdp_image_copy,--wrap=freerdp_image_copy_no_overlap
 else
-RDP_EXCLUDE	:=	rdp_cert.c rdp_client.c rdp_graphics.c rdp_input.c rdp_layout.c rdp_pipeline.c rdp_probe.c rdp_region.c rdp_view.c
+# Saved passwords (T19) need OpenSSL too: rdp_stub.c says the build has none.
+RDP_EXCLUDE	:=	rdp_cert.c rdp_client.c rdp_graphics.c rdp_input.c rdp_layout.c rdp_passwords.c rdp_pipeline.c rdp_probe.c \
+			rdp_region.c rdp_view.c credentials.c
 endif
+
+# T19: the system keyboard's shared memory is cleared before it is freed after a password (secret_input.c).
+SECRET_LDFLAGS	:=	-Wl,--wrap=memalign,--wrap=free
 
 #---------------------------------------------------------------------------------
 # TARGET is the name of the output
@@ -85,7 +90,7 @@ CFLAGS	+=	$(FREERDP_3DS_CFLAGS) $(INCLUDE) -D__3DS__
 CXXFLAGS	:= $(CFLAGS) -fno-rtti -fno-exceptions -std=gnu++11
 
 ASFLAGS	:=	-g $(ARCH)
-LDFLAGS	=	-specs=3dsx.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map) $(FREERDP_3DS_LDFLAGS) $(RDP_LDFLAGS)
+LDFLAGS	=	-specs=3dsx.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map) $(FREERDP_3DS_LDFLAGS) $(RDP_LDFLAGS) $(SECRET_LDFLAGS)
 
 LIBS	:= $(FREERDP_3DS_LIBS) -lctru -lm
 

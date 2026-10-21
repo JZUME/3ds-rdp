@@ -6,10 +6,13 @@
  *   Size  Forget  Delete  Connect
  *
  * New asks for a host, then a user name (optional: without one it is asked
- * for at each connection). Forget drops the saved certificate decision for
- * the selected host and port; Delete removes the profile, and its saved
- * certificate if no other profile uses that host and port. Both need a
- * second touch to confirm. Nothing here ever asks for or stores a password.
+ * for at each connection). Forget drops the selected profile's saved
+ * password if it has one (T19), and otherwise the saved certificate
+ * decision for its host and port; Delete removes the profile, its saved
+ * password, and its saved certificate if no other profile uses that host
+ * and port. Both need a second touch to confirm. Changing a profile's
+ * host, port or user name forgets its saved password too: it was saved
+ * for those. Nothing here asks for a password.
  *
  * While a connection runs the profiles cannot be changed: the tab shows
  * them greyed out.
@@ -23,6 +26,7 @@
 #include "config/config_file.h"
 #include "config/profiles.h"
 #include "diag/diag.h"
+#include "rdp/passwords.h"
 #include "rdp/rdp.h"
 #include "rdp/trust.h"
 #include "ui/ui.h"
@@ -105,20 +109,19 @@ static void save(void)
 
 void hosts_init(void)
 {
-	const char *legacy_host;
-	u16 legacy_port;
+	const char *legacy_host = "";
+	u16 legacy_port = 0;
 	size_t skipped = 0;
 	bool found = profile_list_load(&s_list, PROFILES_PATH, &skipped);
 
 	if (found) {
 		diag_logf("hosts: %lu profile%s%s", (unsigned long)s_list.count, s_list.count == 1 ? "" : "s",
 			skipped ? ", invalid entries skipped" : "");
-		return;
+	} else {
+		/* Before T13 the T02 harness kept one host and port in net-test.cfg. */
+		top_legacy_target(&legacy_host, &legacy_port);
 	}
-
-	/* Before T13 the T02 harness kept one host and port in net-test.cfg. */
-	top_legacy_target(&legacy_host, &legacy_port);
-	if (legacy_host[0] != '\0') {
+	if (!found && legacy_host[0] != '\0') {
 		profile p;
 
 		profile_defaults(&p);
@@ -129,6 +132,24 @@ void hosts_init(void)
 			save();
 		}
 	}
+	/* Saved passwords for profiles that are gone are dropped. */
+	passwords_init(ui_settings()->passwords, &s_list);
+}
+
+/* Host, port and user name are what a saved password is bound to. */
+static bool same_target(const profile *a, const profile *b)
+{
+	return a->port == b->port && strcmp(a->host, b->host) == 0 && strcmp(a->user, b->user) == 0;
+}
+
+/* p becomes edited: a saved password for the old host, port or user name is forgotten. */
+static void apply_edit(profile *p, const profile *edited)
+{
+	if (!same_target(p, edited) && passwords_forget(p)) {
+		note("Saved password forgotten");
+	}
+	*p = *edited;
+	save();
 }
 
 /* --- System keyboard ----------------------------------------------------- */
@@ -247,6 +268,11 @@ static void forget(const profile *p)
 {
 	char fp[RDP_FINGERPRINT_MAX];
 
+	/* The password first: a second Forget then drops the certificate. */
+	if (passwords_saved(p)) {
+		note(passwords_forget(p) ? "Password forgotten" : "Could not save to the SD card");
+		return;
+	}
 	if (rdp_trust_lookup(p->host, p->port, fp, sizeof(fp)) == RDP_TRUST_NONE) {
 		note("No certificate known for this host");
 		return;
@@ -264,6 +290,7 @@ static void delete_profile(void)
 	size_t index = s_list.selected;
 	profile p = s_list.items[index];
 
+	passwords_forget(&p);
 	profile_list_remove(&s_list, index);
 	if (!target_shared(SIZE_MAX, p.host, p.port) && rdp_trust_forget(p.host, p.port)) {
 		diag_logf("hosts: certificate for %s:%u forgotten with its profile", p.host, p.port);
@@ -293,7 +320,8 @@ static void press(button b)
 	}
 	if (needs_confirm(b) && s_confirm != b) {
 		s_confirm = b;
-		note(b == BUTTON_DELETE ? "Touch Delete again to delete" : "Touch Forget again to forget");
+		note(b == BUTTON_DELETE ? "Touch Delete again to delete"
+					: (passwords_saved(p) ? "Touch Forget again: the password" : "Touch Forget again: the certificate"));
 		return;
 	}
 	s_confirm = BUTTON_NONE;
@@ -310,8 +338,7 @@ static void press(button b)
 		edited = *p;
 		if ((b == BUTTON_HOST && ask_host(&edited)) || (b == BUTTON_PORT && ask_port(&edited)) ||
 			(b == BUTTON_USER && ask_user(&edited))) {
-			*p = edited;
-			save();
+			apply_edit(p, &edited);
 		}
 		break;
 	case BUTTON_SIZE:
@@ -371,6 +398,9 @@ void hosts_draw(u16 *fb, int top)
 		ui_text(fb, 4, y + 1, UI_W - 4, text, active ? COLOR_DIM : COLOR_TEXT);
 		snprintf(text, sizeof(text), "%s  %s", ui_profile_size_name(p), p->user[0] ? "" : "user asked");
 		ui_text(fb, 12, y + 10, UI_W - 4, text, COLOR_DIM);
+		if (passwords_saved(p)) {
+			ui_text(fb, 12 + ui_text_width(text), y + 10, UI_W - 4, "pw saved", COLOR_SAVED);
+		}
 		if (kind != RDP_TRUST_NONE) {
 			const char *what = kind == RDP_TRUST_SAVED ? "cert saved" : "cert this run";
 
@@ -471,9 +501,8 @@ void ui_profile_edit_host(void)
 	}
 	edited = *p;
 	if (ask_host(&edited)) {
-		*p = edited;
+		apply_edit(p, &edited);
 		diag_logf("host set to %s", p->host);
-		save();
 	}
 }
 
@@ -487,9 +516,8 @@ void ui_profile_edit_port(void)
 	}
 	edited = *p;
 	if (ask_port(&edited)) {
-		*p = edited;
+		apply_edit(p, &edited);
 		diag_logf("port set to %u", p->port);
-		save();
 	}
 }
 

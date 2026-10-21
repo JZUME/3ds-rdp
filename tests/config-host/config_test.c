@@ -1,8 +1,9 @@
 /*
  * Host test of the T13 connection profiles, the saved certificate
- * decisions and the certificate checks: the real config_file.c,
- * profiles.c, known_hosts.c, rdp_trust.c and rdp_cert.c, built for Linux
- * with ASan and UBSan and the system's OpenSSL.
+ * decisions, the certificate checks and the T19 saved passwords: the real
+ * config_file.c, profiles.c, known_hosts.c, credentials.c, rdp_trust.c,
+ * rdp_cert.c and rdp_passwords.c, built for Linux with ASan and UBSan and
+ * the system's OpenSSL.
  *
  * The certificates are made here: a CA and a server certificate it signed,
  * self-signed ones inside, after and before their dates, and a second key
@@ -16,15 +17,20 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <dirent.h>
+
 #include <openssl/evp.h>
 #include <openssl/pem.h>
 #include <openssl/x509.h>
 #include <openssl/x509v3.h>
 
 #include "config/config_file.h"
+#include "config/credentials.h"
 #include "config/known_hosts.h"
 #include "config/profiles.h"
 #include "config/settings.h"
+#include "platform/platform.h"
+#include "rdp/passwords.h"
 #include "rdp/trust.h"
 #include "rdp_cert.h"
 
@@ -32,6 +38,7 @@
 #define PROFILES_FILE FILES_DIR "/profiles.cfg"
 #define SETTINGS_FILE FILES_DIR "/settings.cfg"
 #define CA_FILE FILES_DIR "/ca-certs.pem"
+#define CRED_FILE FILES_DIR "/credentials.bin"
 #define DAY (24 * 60 * 60L)
 
 static int s_failures;
@@ -61,15 +68,45 @@ void LightLock_Unlock(LightLock *lock)
 	s_lock_depth--;
 }
 
+/* Everything logged, so the test can look for passwords in it. */
+static char s_log[65536];
+static size_t s_log_used;
+
 void diag_logf(const char *fmt, ...)
 {
 	va_list args;
+	int n;
 
 	va_start(args, fmt);
 	printf("  log: ");
 	vprintf(fmt, args);
 	printf("\n");
 	va_end(args);
+
+	va_start(args, fmt);
+	n = vsnprintf(s_log + s_log_used, sizeof(s_log) - s_log_used, fmt, args);
+	va_end(args);
+	if (n > 0 && (size_t)n < sizeof(s_log) - s_log_used - 1) {
+		s_log_used += (size_t)n;
+		s_log[s_log_used++] = '\n';
+		s_log[s_log_used] = '\0';
+	}
+}
+
+/* This console's secret: another console's when s_other_console, none when s_no_secret. */
+static bool s_other_console;
+static bool s_no_secret;
+
+bool platform_console_secret(u8 out[PLATFORM_SECRET_SIZE])
+{
+	static const u8 mine[PLATFORM_SECRET_SIZE] = { 0x5e, 0x11, 0xa7, 0x09, 0x3c, 0xd2, 0x81, 0x6f };
+	static const u8 other[PLATFORM_SECRET_SIZE] = { 0x5e, 0x11, 0xa7, 0x09, 0x3c, 0xd2, 0x81, 0x70 };
+
+	if (s_no_secret) {
+		return false;
+	}
+	memcpy(out, s_other_console ? other : mine, PLATFORM_SECRET_SIZE);
+	return true;
 }
 
 /* --- Files ---------------------------------------------------------------- */
@@ -107,6 +144,43 @@ static bool exists(const char *path)
 	struct stat st;
 
 	return stat(path, &st) == 0;
+}
+
+/* A binary file into out; its size, or 0 if it is missing. */
+static size_t read_bytes(const char *path, u8 *out, size_t size)
+{
+	FILE *file = fopen(path, "rb");
+	size_t n = 0;
+
+	if (file != NULL) {
+		n = fread(out, 1, size, file);
+		fclose(file);
+	}
+	return n;
+}
+
+static void write_bytes(const char *path, const u8 *data, size_t size)
+{
+	FILE *file = fopen(path, "wb");
+
+	if (file == NULL) {
+		perror(path);
+		exit(2);
+	}
+	fwrite(data, 1, size, file);
+	fclose(file);
+}
+
+static bool contains(const u8 *data, size_t size, const char *text)
+{
+	size_t len = strlen(text);
+
+	for (size_t i = 0; len > 0 && i + len <= size; i++) {
+		if (memcmp(data + i, text, len) == 0) {
+			return true;
+		}
+	}
+	return false;
 }
 
 /* --- Profiles ------------------------------------------------------------- */
@@ -250,7 +324,7 @@ static void test_settings(void)
 	memset(&s, 0xff, sizeof(s));
 	CHECK(!settings_load(&s, SETTINGS_FILE, &skipped));
 	CHECK(skipped == 0);
-	CHECK(!s.fast_cpu && !s.logging && s.width == 400 && s.height == 240);
+	CHECK(!s.fast_cpu && !s.logging && !s.passwords && s.width == 400 && s.height == 240);
 
 	/* Hand-edited: bad values keep their defaults, the default size is not a default here. */
 	write_file(SETTINGS_FILE, "# comment\ncpu = 804\nlogging=sometimes\nsize=default\nlogging=on\ncolour=blue\nnonsense\n");
@@ -262,10 +336,19 @@ static void test_settings(void)
 	s.width = 1000;
 	s.height = 600;
 	CHECK(settings_save(&s, SETTINGS_FILE));
-	CHECK(strcmp(read_file(SETTINGS_FILE), "# 3DS RDP settings.\ncpu=804\nsize=1000x600\nlogging=on\n") == 0);
+	CHECK(strcmp(read_file(SETTINGS_FILE), "# 3DS RDP settings.\ncpu=804\nsize=1000x600\nlogging=on\npasswords=off\n") ==
+		0);
 	CHECK(settings_load(&again, SETTINGS_FILE, &skipped) && skipped == 0);
 	CHECK(memcmp(&again, &s, sizeof(s)) == 0);
 	CHECK(!exists(SETTINGS_FILE ".tmp"));
+
+	/* Saved passwords (T19): off unless the file says on. */
+	write_file(SETTINGS_FILE, "passwords=on\n");
+	CHECK(settings_load(&s, SETTINGS_FILE, &skipped) && skipped == 0 && s.passwords);
+	CHECK(settings_save(&s, SETTINGS_FILE));
+	CHECK(strstr(read_file(SETTINGS_FILE), "\npasswords=on\n") != NULL);
+	write_file(SETTINGS_FILE, "passwords=yes\n");
+	CHECK(settings_load(&s, SETTINGS_FILE, &skipped) && skipped == 1 && !s.passwords);
 }
 
 /* --- Atomic writes ---------------------------------------------------------- */
@@ -617,6 +700,353 @@ static void test_certificates(void)
 	free_cert(&self_renewed);
 }
 
+/* --- Saved passwords (T19) ---------------------------------------------------- */
+
+#define PW_A "correct horse battery staple"
+#define PW_B "Tr0ub4dor&3"
+
+static const u8 SECRET[PLATFORM_SECRET_SIZE] = { 0x5e, 0x11, 0xa7, 0x09, 0x3c, 0xd2, 0x81, 0x6f };
+static const u8 SECRET_OTHER[PLATFORM_SECRET_SIZE] = { 0x5e, 0x11, 0xa7, 0x09, 0x3c, 0xd2, 0x81, 0x70 };
+
+/*
+ * Both entries of a two-entry file open, with the right passwords, and
+ * nothing in the file was skipped (a changed entry count only adds or
+ * loses entries, which the load reports).
+ */
+static bool both_open(const char *path)
+{
+	static cred_store store;
+	cred_key key;
+	char out[CRED_SECRET_MAX];
+	size_t skipped = 0;
+	bool ok;
+
+	if (!cred_store_load(&store, path, &skipped) || skipped != 0 ||
+		!cred_derive_key(&store, SECRET, sizeof(SECRET), &key)) {
+		return false;
+	}
+	ok = cred_store_get(&store, &key, "192.168.1.15", 3389, "casey", out, sizeof(out)) == CRED_OK &&
+		strcmp(out, PW_A) == 0;
+	ok = ok && cred_store_get(&store, &key, "rdp.example", 3390, "CORP\\casey", out, sizeof(out)) == CRED_OK &&
+		strcmp(out, PW_B) == 0;
+	return ok;
+}
+
+static void test_credentials(void)
+{
+	static u8 file[8192];
+	static u8 copy[8192];
+	static cred_store store;
+	static cred_store again;
+	cred_key key;
+	cred_key key2;
+	cred_entry e1;
+	cred_entry e2;
+	char out[CRED_SECRET_MAX];
+	char long_pw[CRED_SECRET_MAX + 1];
+	size_t skipped = 99;
+	size_t size;
+	size_t size_short;
+	bool all_refused;
+
+	printf("saved passwords: store\n");
+	remove(CRED_FILE);
+
+	/* No file: empty, no salt; nothing can be sealed until it has one. */
+	CHECK(!cred_store_load(&store, CRED_FILE, &skipped) && skipped == 0);
+	CHECK(store.count == 0 && !store.salted);
+	CHECK(!cred_derive_key(&store, SECRET, sizeof(SECRET), &key));
+	CHECK(!cred_store_save(&store, CRED_FILE) && !exists(CRED_FILE));
+	CHECK(cred_store_salt(&store) && store.salted);
+
+	/* The key: the same for the same secret and salt, different for another console or salt. */
+	CHECK(cred_derive_key(&store, SECRET, sizeof(SECRET), &key));
+	CHECK(cred_derive_key(&store, SECRET, sizeof(SECRET), &key2) && memcmp(&key, &key2, sizeof(key)) == 0);
+	CHECK(cred_derive_key(&store, SECRET_OTHER, sizeof(SECRET_OTHER), &key2) && memcmp(&key, &key2, sizeof(key)) != 0);
+	cred_store_init(&again);
+	CHECK(cred_store_salt(&again) && memcmp(again.salt, store.salt, CRED_SALT_SIZE) != 0);
+	CHECK(cred_derive_key(&again, SECRET, sizeof(SECRET), &key2) && memcmp(&key, &key2, sizeof(key)) != 0);
+
+	/* What can be sealed: a valid host and a user name, a password of 1 to 127 bytes. */
+	memset(long_pw, 'x', CRED_SECRET_MAX - 1);
+	long_pw[CRED_SECRET_MAX - 1] = '\0';
+	CHECK(cred_seal(&store, &key, "host", 3389, "casey", long_pw, &e1));
+	long_pw[CRED_SECRET_MAX - 1] = 'x';
+	long_pw[CRED_SECRET_MAX] = '\0';
+	CHECK(!cred_seal(&store, &key, "host", 3389, "casey", long_pw, &e1));
+	CHECK(!cred_seal(&store, &key, "host", 3389, "casey", "", &e1));
+	CHECK(!cred_seal(&store, &key, "host", 3389, "", PW_A, &e1));
+	CHECK(!cred_seal(&store, &key, "bad host", 3389, "casey", PW_A, &e1));
+	CHECK(!cred_seal(&store, &key, "host", 0, "casey", PW_A, &e1));
+	CHECK(!cred_seal(&store, &key, "host", 3389, "line\nbreak", PW_A, &e1));
+
+	/* A fresh nonce for every seal, so the same password never seals the same way twice. */
+	CHECK(cred_seal(&store, &key, "host", 3389, "casey", PW_A, &e1));
+	CHECK(cred_seal(&store, &key, "host", 3389, "casey", PW_A, &e2));
+	CHECK(memcmp(e1.nonce, e2.nonce, CRED_NONCE_SIZE) != 0 && memcmp(e1.cipher, e2.cipher, CRED_SECRET_MAX) != 0);
+	{
+		static u8 nonces[500][CRED_NONCE_SIZE];
+		bool unique = true;
+
+		for (int i = 0; i < 500; i++) {
+			CHECK(cred_seal(&store, &key, "host", 3389, "casey", PW_A, &e1));
+			memcpy(nonces[i], e1.nonce, CRED_NONCE_SIZE);
+			for (int j = 0; j < i && unique; j++) {
+				unique = memcmp(nonces[i], nonces[j], CRED_NONCE_SIZE) != 0;
+			}
+		}
+		CHECK(unique);
+	}
+	CHECK(cred_open(&store, &key, &e1, out, sizeof(out)) == CRED_OK && strcmp(out, PW_A) == 0);
+	/* A buffer too small for any password is refused rather than cut. */
+	CHECK(cred_open(&store, &key, &e1, out, 16) == CRED_BROKEN);
+
+	/* Round trip through the file. */
+	CHECK(cred_store_set(&store, &key, "192.168.1.15", 3389, "casey", PW_A));
+	CHECK(cred_store_set(&store, &key, "rdp.example", 3390, "CORP\\casey", PW_B));
+	CHECK(store.count == 2);
+	CHECK(cred_store_save(&store, CRED_FILE));
+	CHECK(!exists(CRED_FILE ".tmp"));
+	CHECK(cred_store_load(&again, CRED_FILE, &skipped) && skipped == 0 && again.count == 2);
+	CHECK(memcmp(again.salt, store.salt, CRED_SALT_SIZE) == 0);
+	CHECK(both_open(CRED_FILE));
+	CHECK(cred_store_get(&again, &key, "192.168.1.15", 3389, "nobody", out, sizeof(out)) == CRED_NONE && out[0] == '\0');
+
+	/* No password in the file, and the same size whatever the passwords' lengths. */
+	size = read_bytes(CRED_FILE, file, sizeof(file));
+	CHECK(size > 0 && !contains(file, size, PW_A) && !contains(file, size, PW_B));
+	CHECK(contains(file, size, "192.168.1.15") && contains(file, size, "CORP\\casey"));
+	CHECK(cred_store_set(&store, &key, "192.168.1.15", 3389, "casey", "a"));
+	CHECK(cred_store_save(&store, FILES_DIR "/short.bin"));
+	size_short = read_bytes(FILES_DIR "/short.bin", copy, sizeof(copy));
+	CHECK(size_short == size);
+	/* Replaced, not added. */
+	CHECK(store.count == 2);
+
+	/* Another console's key, or none of the right ones: nothing opens, nothing is half-used. */
+	CHECK(cred_derive_key(&again, SECRET_OTHER, sizeof(SECRET_OTHER), &key2));
+	strcpy(out, "untouched");
+	CHECK(cred_store_get(&again, &key2, "192.168.1.15", 3389, "casey", out, sizeof(out)) == CRED_BROKEN);
+	CHECK(out[0] == '\0');
+	CHECK(cred_store_verify(&again, &key2) == 2 && again.count == 0);
+
+	/* Every single byte changed anywhere in the file: the two entries never both open. */
+	all_refused = true;
+	for (size_t i = 0; i < size; i++) {
+		memcpy(copy, file, size);
+		copy[i] ^= 0x01;
+		write_bytes(FILES_DIR "/tampered.bin", copy, size);
+		if (both_open(FILES_DIR "/tampered.bin")) {
+			all_refused = false;
+			fprintf(stderr, "  byte %lu changed and still opened\n", (unsigned long)i);
+		}
+	}
+	CHECK(all_refused);
+	/* Something added at the end is reported. */
+	memcpy(copy, file, size);
+	copy[size] = 0;
+	write_bytes(FILES_DIR "/tampered.bin", copy, size + 1);
+	CHECK(!both_open(FILES_DIR "/tampered.bin"));
+	/* Cut short anywhere: never both. */
+	for (size_t cut = 0; cut < size; cut += 7) {
+		write_bytes(FILES_DIR "/tampered.bin", file, cut);
+		CHECK(!both_open(FILES_DIR "/tampered.bin"));
+	}
+
+	/* An entry moved to another host, port or user name does not open. */
+	CHECK(cred_store_load(&again, CRED_FILE, NULL));
+	e1 = again.items[0];
+	snprintf(e1.host, sizeof(e1.host), "192.168.1.16");
+	CHECK(cred_open(&again, &key, &e1, out, sizeof(out)) == CRED_BROKEN);
+	e1 = again.items[0];
+	e1.port = 3390;
+	CHECK(cred_open(&again, &key, &e1, out, sizeof(out)) == CRED_BROKEN);
+	e1 = again.items[0];
+	snprintf(e1.user, sizeof(e1.user), "admin");
+	CHECK(cred_open(&again, &key, &e1, out, sizeof(out)) == CRED_BROKEN);
+	/* The second entry's sealed password put under the first entry's host and user. */
+	e1 = again.items[0];
+	memcpy(e1.nonce, again.items[1].nonce, CRED_NONCE_SIZE);
+	memcpy(e1.cipher, again.items[1].cipher, CRED_SECRET_MAX);
+	memcpy(e1.tag, again.items[1].tag, CRED_TAG_SIZE);
+	CHECK(cred_open(&again, &key, &e1, out, sizeof(out)) == CRED_BROKEN);
+	/* And into another file (another salt). */
+	CHECK(cred_derive_key(&store, SECRET, sizeof(SECRET), &key2));
+	cred_store_init(&again);
+	CHECK(cred_store_salt(&again));
+	CHECK(cred_open(&again, &key2, &store.items[0], out, sizeof(out)) == CRED_BROKEN);
+
+	/* A second entry for the same host, port and user is skipped; so are not-ours headers. */
+	again = store;
+	again.items[1] = again.items[0];
+	CHECK(cred_store_save(&again, FILES_DIR "/dup.bin"));
+	CHECK(cred_store_load(&again, FILES_DIR "/dup.bin", &skipped) && again.count == 1 && skipped == 1);
+	write_file(FILES_DIR "/dup.bin", "3DSRDPPW but not really\n");
+	CHECK(!cred_store_load(&again, FILES_DIR "/dup.bin", &skipped) && again.count == 0 && !again.salted);
+
+	/* Removal, and a full store. */
+	CHECK(cred_store_remove(&store, "rdp.example", 3390, "CORP\\casey") && store.count == 1);
+	CHECK(!cred_store_remove(&store, "rdp.example", 3390, "CORP\\casey"));
+	for (int i = 0; store.count < CRED_MAX; i++) {
+		char host[16];
+
+		snprintf(host, sizeof(host), "h%d", i);
+		CHECK(cred_store_set(&store, &key, host, 3389, "casey", PW_A));
+	}
+	CHECK(!cred_store_set(&store, &key, "one-more", 3389, "casey", PW_A));
+	CHECK(cred_store_save(&store, CRED_FILE));
+	CHECK(cred_store_load(&again, CRED_FILE, &skipped) && again.count == CRED_MAX && skipped == 0);
+	cred_store_clear(&store);
+	CHECK(store.count == 0 && !store.salted);
+
+	cred_wipe(&key, sizeof(key));
+	cred_wipe(&key2, sizeof(key2));
+	remove(FILES_DIR "/short.bin");
+	remove(FILES_DIR "/tampered.bin");
+	remove(FILES_DIR "/dup.bin");
+	remove(CRED_FILE);
+}
+
+static profile make_profile(const char *host, u16 port, const char *user)
+{
+	profile p;
+
+	profile_defaults(&p);
+	snprintf(p.host, sizeof(p.host), "%s", host);
+	p.port = port;
+	snprintf(p.user, sizeof(p.user), "%s", user);
+	return p;
+}
+
+/* Every file in FILES_DIR: none may hold a test password. */
+static bool files_hold(const char *password)
+{
+	static u8 data[65536];
+	DIR *dir = opendir(FILES_DIR);
+	struct dirent *ent;
+	bool found = false;
+
+	if (dir == NULL) {
+		return false;
+	}
+	while ((ent = readdir(dir)) != NULL) {
+		char path[512];
+		size_t size;
+
+		if (ent->d_name[0] == '.') {
+			continue;
+		}
+		snprintf(path, sizeof(path), "%s/%s", FILES_DIR, ent->d_name);
+		size = read_bytes(path, data, sizeof(data));
+		if (contains(data, size, password)) {
+			fprintf(stderr, "  %s holds a password\n", path);
+			found = true;
+		}
+	}
+	closedir(dir);
+	return found;
+}
+
+static void test_passwords(void)
+{
+	profile_list list;
+	profile home = make_profile("192.168.1.15", 3389, "casey");
+	profile work = make_profile("rdp.example", 3390, "CORP\\casey");
+	profile anon = make_profile("192.168.1.15", 3389, "");
+	char out[CRED_SECRET_MAX];
+	static u8 file[8192];
+	size_t size;
+
+	printf("saved passwords: the app's rules\n");
+	remove(CRED_FILE);
+	memset(&list, 0, sizeof(list));
+	CHECK(profile_list_add(&list, &home) && profile_list_add(&list, &work) && profile_list_add(&list, &anon));
+
+	/* Off: nothing read, nothing written, as in T13. */
+	passwords_init(false, &list);
+	CHECK(!passwords_enabled());
+	CHECK(!passwords_hold(&home, PW_A) && !passwords_holding());
+	CHECK(!passwords_commit());
+	CHECK(passwords_get(&home, out, sizeof(out)) == PASSWORD_NONE);
+	CHECK(!exists(CRED_FILE));
+	/* A file there while off is not read. */
+	write_file(CRED_FILE, "not read\n");
+	passwords_init(false, &list);
+	CHECK(!passwords_saved(&home) && strcmp(read_file(CRED_FILE), "not read\n") == 0);
+	remove(CRED_FILE);
+
+	/* Without this console's secret it cannot be turned on. */
+	s_no_secret = true;
+	CHECK(!passwords_enable(true) && !passwords_enabled());
+	s_no_secret = false;
+
+	/* On. Held, then the connection failed: never saved. */
+	CHECK(passwords_enable(true) && passwords_enabled());
+	CHECK(passwords_hold(&home, "wrong one") && passwords_holding());
+	passwords_release();
+	CHECK(!passwords_holding() && !passwords_commit());
+	CHECK(!exists(CRED_FILE) && !passwords_saved(&home));
+
+	/* A profile without a user name has nothing to bind a password to. */
+	CHECK(!passwords_hold(&anon, PW_A));
+
+	/* Held, then connected: saved. */
+	CHECK(passwords_hold(&home, PW_A) && passwords_commit());
+	CHECK(passwords_hold(&work, PW_B) && passwords_commit());
+	CHECK(exists(CRED_FILE) && passwords_saved(&home) && passwords_saved(&work) && !passwords_saved(&anon));
+	CHECK(passwords_get(&home, out, sizeof(out)) == PASSWORD_FOUND && strcmp(out, PW_A) == 0);
+
+	/* After a restart: still there. */
+	passwords_init(true, &list);
+	CHECK(passwords_saved(&home) && passwords_get(&work, out, sizeof(out)) == PASSWORD_FOUND && strcmp(out, PW_B) == 0);
+
+	/* The same file on another console: nothing opens, so each is asked for. */
+	s_other_console = true;
+	passwords_init(true, &list);
+	CHECK(passwords_enabled() && !passwords_saved(&home) && !passwords_saved(&work));
+	CHECK(passwords_get(&home, out, sizeof(out)) == PASSWORD_NONE && out[0] == '\0');
+	s_other_console = false;
+
+	/* Changed by hand: that entry is dropped, the other still opens. */
+	size = read_bytes(CRED_FILE, file, sizeof(file));
+	CHECK(size > 100);
+	file[size - 1] ^= 0x80;
+	write_bytes(CRED_FILE, file, size);
+	passwords_init(true, &list);
+	CHECK(passwords_saved(&home) && !passwords_saved(&work));
+	file[size - 1] ^= 0x80;
+	write_bytes(CRED_FILE, file, size);
+
+	/* A profile that is gone: its password is dropped. */
+	profile_list_remove(&list, 1);
+	passwords_init(true, &list);
+	CHECK(passwords_saved(&home) && !passwords_saved(&work));
+
+	/* Forget (the Hosts tab's Forget, Delete and edits of host, port or user). */
+	CHECK(passwords_forget(&home) && !passwords_saved(&home));
+	CHECK(!passwords_forget(&home));
+	/* The last one gone: the file is gone. */
+	CHECK(!exists(CRED_FILE));
+
+	/* A held password for a profile forgotten before the connection is made is never saved. */
+	CHECK(passwords_hold(&home, PW_A));
+	passwords_forget(&home);
+	CHECK(!passwords_commit() && !exists(CRED_FILE));
+
+	/* Off again: the file goes, and nothing is there in memory. */
+	CHECK(passwords_hold(&home, PW_A) && passwords_commit() && exists(CRED_FILE));
+	CHECK(passwords_enable(false) && !passwords_enabled());
+	CHECK(!exists(CRED_FILE) && !exists(CRED_FILE ".tmp"));
+	CHECK(!passwords_saved(&home) && passwords_get(&home, out, sizeof(out)) == PASSWORD_NONE);
+	/* Turned on again: none saved. */
+	CHECK(passwords_enable(true) && !passwords_saved(&home));
+	passwords_enable(false);
+
+	/* No file the client wrote, and nothing it logged, holds a password. */
+	CHECK(!files_hold(PW_A) && !files_hold(PW_B) && !files_hold("wrong one"));
+	CHECK(strstr(s_log, PW_A) == NULL && strstr(s_log, PW_B) == NULL && strstr(s_log, "wrong one") == NULL);
+}
+
 int main(void)
 {
 	if (mkdir(FILES_DIR, 0755) != 0 && errno != EEXIST) {
@@ -629,6 +1059,8 @@ int main(void)
 	test_atomic();
 	test_known_hosts();
 	test_certificates();
+	test_credentials();
+	test_passwords();
 
 	printf("%d checks, %d failed\n", s_checks, s_failures);
 	return s_failures == 0 ? 0 : 1;
