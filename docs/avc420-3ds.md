@@ -6,15 +6,15 @@
 
 ## Decision
 
-**Defer.** Do not integrate AVC420 now. Revisit only when the [hardware run](#hardware-test-procedure) has been done against a Windows capture and meets every [condition](#conditions-to-revisit).
+**Defer.** Do not integrate AVC420 now. The hardware run ([run 2](#mvd-on-a-new-3ds)) answered the main question: MVD decodes RDP AVC420 updates quickly at 400 × 240 and 800 × 480 (a median of 4.6 and 9.4 ms an update at 268 MHz), but shows each picture one to three updates late, with errors that persist in part of the picture, and **crashes the whole console at 1200 × 720**. None of the [conditions](#conditions-to-revisit) is met. Revisit only if those three problems are each explained and fixed, and then against a Windows stream.
 
-This spike delivers the tools for the measurement and the first half of the evidence. The issue's done condition (decode result and memory and latency measured on a New 3DS, from a Windows stream) is **not met yet**: no MVD run has happened and no Windows stream has been captured. What exists:
+The issue's done condition is met except for one part: the decode result, latency and memory are measured on a New 3DS, but from AVC420 streams of FreeRDP's encoder, not Windows'. Given the results, a Windows capture would not change the decision, so it is left for a revisit. What the spike delivers:
 
 - A **capture client** that records every graphics pipeline update a real RDP host sends, with its arrival time and FreeRDP's own decode time, and tools that split the AVC420 updates into H.264 streams, describe them, decode them with a desktop reference decoder and compare pictures.
 - A **New 3DS test app** (`mvd-test.3dsx`) that decodes those streams on MVD one update at a time, as a client would, timing each stage at 268 and 804 MHz and saving pictures for the comparison.
 - **Real AVC420 streams from an RDP server** (FreeRDP's shadow server, through its H.264 encoder) at 400 × 240, 800 × 480 and 1200 × 720, captured and decoded end to end on Linux ([results](#loopback-streams-freerdps-encoder)). They exercise the tools; they are not evidence about what Windows sends.
 
-Why defer even before the hardware numbers are in:
+Why defer, beyond the hardware results:
 
 1. **The classic path already works and is cheap.** At 1200 × 720 and 268 MHz without L2, classic graphics decode in 15.6–18.9 ms per update on average (149 ms for a full-screen repaint), with the connection thread at most 38 % busy in any 10 s and the session peaking at 10.7 MB of a 90 MB heap ([T14 run 2](compatibility-3ds.md#run-2)). The comparison has to beat that, not a blank.
 2. **AVC420 does not come alone.** It only travels inside the graphics pipeline (the `rdpgfx` dynamic channel, through `drdynvc`), which this build leaves out ([T03](freerdp-audit.md#selected-feature-switches)). A client with the pipeline has to handle the server's other pipeline codecs and its surface, cache and solid-fill commands as well; which codecs Windows actually mixes in when the client offers AVC420 is the first thing the [Windows capture](#windows-streams) shows. FreeRDP sets up the pipeline's decoders for the desktop size whenever the pipeline is on; at 800 × 480 progressive alone was 3.6 MB and ClearCodec 1.9 MB ([T05](freerdp-3ds.md#hardware-results)), which is why patch 0003 drops them while the pipeline is off.
@@ -96,24 +96,35 @@ Linux, 21 October 2026: Intel Xeon at 2.1 GHz (4 vCPUs), FFmpeg 6.1.1, FreeRDP 3
 
 ### MVD on a New 3DS
 
-**Not run yet.**
+Run 2 below (New 2DS XL, MVD test 0.2.0, the loopback streams of the kit from commit `3b312e7`, whole access units, SEI sent):
 
 | | 400 × 240 | 800 × 480 | 1200 × 720 |
 | --- | --- | --- | --- |
-| Console, model | | | |
-| `mvdstdInit` result; linear memory before / after; after `mvdstdExit` | | | |
-| Updates decoded / rendered / NAL failures (status codes) | | | |
-| Per update, 268 MHz: copy + process + render, µs: median / p95 / max | | | |
-| Per update, 804 MHz + L2: same | | | |
-| Pictures one update late (`avc420-compare.py`) | | | |
-| PSNR against the reference (worst); MVD's conversion and channel order | | | |
-| PSNR against FreeRDP's BT.709 full-range colours (worst) | | | |
+| Stream | 77 updates, 1,879 KiB | 102 updates, 2,472 KiB | 104 updates, 2,325 KiB |
+| Work buffer (calculated; the browser's default is 9,217K) | 2,793K | 9,191K | 10,339K |
+| `mvdstdInit`; linear memory free after `mvdstdExit` | OK; 29,981K | OK; 29,419K | OK; then **the console crashed** |
+| Updates with a picture / without / failed MVD calls | 76 / 1 (the first) / 0 | 101 / 1 (the first) / 0 | crashed in the `mvd` system module during the first update |
+| Per update, 268 MHz: copy + process (no render was needed), µs: median / p95 / max | 4,564 / 14,246 / 15,738 | 9,371 / 23,333 / 36,346 | |
+| Per update, 804 MHz + L2: same | 3,212 / 10,737 / 11,677 | 8,187 / 18,596 / 28,683 | |
+| libavcodec on one 2.1 GHz desktop core, same stream: median / p95 / max | 1,682 / 8,881 / 13,144 | 1,911 / 11,487 / 22,352 | |
+| Which picture MVD gave after updates 30, 60 (and 90) | 29, 57 | 29, 57, 89 | |
+| Mean absolute luma error against the best-matching reference picture | 2.2–2.5 (of 255), most of it in the left fifth of the picture | 3.0–3.6, up to 18.7 in the left tenth | |
+| Seen on the top screen (project owner) | Text, "not fully legible", a black border, no artefacts | Same | |
 
-Stage 1 of the [procedure](#hardware-test-procedure) fills this table from the loopback streams.
+Stage 1 of the [procedure](#hardware-test-procedure) filled this table from the loopback streams. Stage 1 of the [procedure](#hardware-test-procedure) fills this table from the loopback streams.
 
 **Run 1** (New 2DS XL, 268 MHz, 21 October 2026; `mvd-test.log` and a Luma crash dump posted by the project owner). The first test build: streams in directory order, so `loopback-1200x720` first (93 updates, coded 1200 × 720); the browser's default work buffer (9,217K); one NAL unit a call. `mvdstdInit` succeeded in 24 ms and took 9,222K of linear memory (28,481K free → 19,259K). Then the **console crashed in the MVD system module** (`mvd`, title 0004013000004102): a data abort on ARM11 core 1, a write through a null pointer (DFSR 0x805, FAR 0), with no further line in the log. It is not known which update or NAL unit triggered it. So MVD does not reject input it cannot handle: it can take the whole console down, which a client would have to rule out before ever using it.
 
 The test then changed to what is known to work (the [Video player for 3DS](https://github.com/Core-2-Extreme/Video_player_for_3DS)'s use of MVD): a work buffer from `mvdstdCalculateBufferSize()` for the stream's level and size, parameter sets one call each and the rest of an update in one call, a render only when the process call has not written the picture already. It runs one chosen stream at a time, smallest first, can leave out SEI units or go back to one NAL unit a call, and writes what it is about to do to `mvd-progress.txt` before every MVD call, so a crash leaves its place behind.
+
+**Run 2** (New 2DS XL, 21 October 2026; `mvd-test.log`, the decoded pictures, timings and a Luma crash dump posted by the project owner). The 0.2.0 test, fed as above.
+
+- **MVD decodes RDP AVC420 at 400 × 240 and 800 × 480**: High profile, CABAC, three or four slices a picture, three reference frames, with no refused NAL unit. The picture for every update but the first came out of the process call itself; no render was needed. The first update (SPS, PPS, SEI and the IDR slices) returned `INCOMPLETEPROCESSING` and no picture: MVD wants its first picture fed twice, as the Video player for 3DS does.
+- **It is fast enough to matter**: a median of 4.6 ms an update at 400 × 240 and 9.4 ms at 800 × 480, at 268 MHz without L2, against 15.6–18.9 ms mean for classic graphics at 1200 × 720 at that speed (T14). The CPU only copies the input; the time is MVD's.
+- **It does not give the right picture.** After update 30 the picture is update 29's, after 60 it is 57's, after 90 it is 89's: MVD holds pictures back by one to three updates, which an RDP client cannot accept (each update must be shown before the frame is acknowledged). And even against the picture it matches best, a band at the left of the picture is wrong (up to 18.7 of 255 mean error in the left tenth at 800 × 480), which is the "not fully legible" text: errors that persist from update to update. Which conversion MVD uses cannot be judged until the pictures match.
+- **1200 × 720 crashes the console**, with the calculated work buffer as well as with the default: the same data abort at the same place in the `mvd` module (PC 0x10f530, a write through a null pointer) during the first update. 1200 × 720 is one of the client's desktop sizes.
+
+**Reading.** MVD can decode these streams, quickly, at the two smaller sizes; but as used here it shows each update late and not exactly, and it takes the console down at 1200 × 720 instead of reporting an error. The delay may come from MVD's output buffering (the stream's SPS says nothing about how many pictures a decoder may hold back, so it may hold as many as its reference buffer allows); the persistent errors and the crash have no known cause. Each would need its own experiment, and each one's answer depends on what Windows sends, which is still not known.
 
 ### Self-test (tools only)
 
