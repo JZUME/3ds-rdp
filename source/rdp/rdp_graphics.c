@@ -1157,6 +1157,13 @@ bool rdp_graphics_start(freerdp *instance)
 	return true;
 }
 
+void rdp_graphics_reconnected(rdpContext *context)
+{
+	if (s_status.active && s_status.pipeline) {
+		slim_codecs(context);
+	}
+}
+
 void rdp_graphics_stop(freerdp *instance)
 {
 	lock();

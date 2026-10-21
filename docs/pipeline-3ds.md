@@ -1,6 +1,6 @@
 # GNOME Remote Desktop through the graphics pipeline (T18)
 
-**Status:** Implemented and checked on Linux against a FreeRDP server patched to behave like GNOME Remote Desktop ([loopback check](#desktop-loopback-check)), including the Remote Login redirection. **Not yet run on a 3DS or against a real GNOME host**: the [hardware procedure](#hardware-test-procedure) below is what closes the issue.
+**Status:** **Works on hardware in Remote Login mode**: a New 2DS XL connected to GNOME Remote Desktop, went through GNOME's two redirections over RDSTLS, and showed and controlled the session through RemoteFX progressive, with no update failing to decode; the project owner found it usable ([hardware results](#hardware-results)). Windows was unchanged in the same build. Also checked on Linux against a FreeRDP server patched to behave like GNOME ([loopback check](#desktop-loopback-check)). **Not yet covered:** Desktop Sharing mode, the GNOME version and encoder, and an Old console.
 **Milestone:** C, optional follow-on. Depends on T14; T16 decided AVC420 ([defer](#codecs)).
 
 GNOME Remote Desktop used to end every connection from this client right after NLA. It now connects on a New 3DS or New 2DS XL, in Desktop Sharing and in Remote Login mode, through the RDP graphics pipeline. An Old 3DS or Old 2DS says why it cannot, in plain words. Windows hosts are unchanged: every connection still starts with classic graphics, and only a host that refuses them gets anything else.
@@ -78,7 +78,7 @@ FreeRDP sets up decoders generously, and on a 3DS that matters. Measured in the 
 | Progressive tiles | 14,344K for 192 tiles (about 75K each: the pixels, plus FreeRDP's sign and coefficient buffers for progressive refinement) | The same: kept for each 64 × 64 tile the host has sent |
 | **Peak heap of the session** | **71,469K** | **36,334K** |
 
-Tiles and surface grow with the desktop. Estimated from the measured per-tile and per-pixel figures (not yet measured on a 3DS):
+Tiles and surface grow with the desktop. Estimated from the measured per-tile and per-pixel figures; on the 3DS at 1200 × 720 the tiles took **14,765K** and the surface **3,386K** ([hardware results](#hardware-results)), a little under the estimate:
 
 | Desktop | Tiles | Tiles' memory | Surface |
 | --- | ---: | ---: | ---: |
@@ -103,6 +103,7 @@ What the client needs for that, and has:
 - The reconnect goes through the same TCP and certificate callbacks. GNOME's user session uses the system daemon's own certificate, so the certificate accepted or saved for the first connection matches and there is no prompt. If one is ever asked for during a session, the desktop gives way to the prompt.
 - FreeRDP does not ask the client for credentials: the redirection supplies them.
 - The pipeline channel closes and opens again with the new connection; the client sets the decoders up again each time (`rdp pipe: opened 2 time(s)`).
+- FreeRDP also sets its bitmap update decoders up again for each new connection, about 19 MB at 1200 × 720, and the client frees them again once the new connection is active. The first hardware run showed the session's heap about 16 MB higher after each redirection; this fixes it (in the loopback check the pipeline now opens at 18,592K after the redirection, against 18,585K the first time).
 - The client already offers the pipeline, so GNOME's user session accepts its capabilities.
 - The log says `rdp: connected again inside the session (server redirection), security 0x00000004 RDSTLS (redirection)`.
 
@@ -176,9 +177,36 @@ Use the `freerdp-3ds` CI build. On the **Settings** tab turn **Logging** on. Lea
 
 12. Post: the GNOME version, whether the host has a hardware encoder, the codec the log shows (`rdp pipe codec …`), the two `rdp matrix: pipeline` lines, the `rdp pipe:` periodic lines (decode time per update), whether it felt usable, and the Remote Login result. Fill the GNOME rows in the [compatibility matrix](compatibility-3ds.md#matrix-gnome-remote-desktop).
 
+## Hardware results
+
+New 2DS XL, Settings CPU 268 MHz without L2, Wi-Fi 3 of 3 bars (1 at the lowest); build `8649fdd` (this PR), 21 October 2026; `diag.log` and `rdp-wlog.log` posted by the project owner. The GNOME version and whether the host has a hardware H.264 encoder were not recorded.
+
+**GNOME Remote Desktop, Remote Login** (192.168.1.12, certificate CN `GNOME`, self-signed, SHA-256 `8b:0d:45:88:…:54:b4`, saved earlier). 1200 × 720 asked for.
+
+| Step | What the log shows |
+| --- | --- |
+| Classic attempt | TLS, NLA (`HYBRID`), then `host refused classic graphics (Deactivate All before the first Demand Active)` 1.1 s after the start |
+| Pipeline | `connecting again with the graphics pipeline, 32 bpp`, `cpu 804 MHz + L2 for the graphics pipeline`; the saved certificate matched again, no prompt. Connected in **2,427 ms** without user waits, both attempts included |
+| Redirections | **Two**, 3.7 s and 20.5 s after activation, each `connected again inside the session (server redirection), security 0x00000004 RDSTLS`, the certificate matched without a prompt (`cert unchanged since accepted on this connection`); `rdp pipe: opened 2 time(s)` |
+| Desktop | 1200 × 720 at 32 bpp, first update 5,544 ms after activation (GNOME sent nothing before the first redirection); zoom 1:1 and back, Keys, Pad and Touch tabs used |
+| Codec | **RemoteFX progressive only**: 93 commands, 790 KB, **0 not decoded**. Decode per command mean **23.9 ms**, max 392.5 ms (the first, full-screen one: 385 ms). Frame (decode and copy to the screen) mean **49.2 ms**, max 715 ms; the 10 s means ranged from 25 to 216 ms |
+| Input | 14 latency probes, mean 501 ms, but one of 5,885 ms came as the session was being logged off; the other 13 took 66–135 ms (mean 87 ms) |
+| Memory | Peak **54,993K** of 90,168K. Bitmap update decoders freed at activation: 18,994K. One decoder context at 1200 × 720: progressive 2,062K, RemoteFX 1K, planar 15,187K, ClearCodec 1,712K; pipeline decoders 2,063K. Progressive tiles 14,765K for the first screen, 29,533K over both channel openings; surface 3,386K. The heap was about 16 MB higher after the redirections (decoders FreeRDP set up again, [now freed](#gnome-remote-login)), so the peak with the fix should be nearer 39 MB; not yet measured |
+| End | Logged off at the host: "Host ended the session" (`ERRINFO_LOGOFF_BY_USER`), `cpu back to 268 MHz, no L2`, context freed, heap back to 1,291K |
+
+The project owner's verdict: "it works flawless".
+
+**Before this change**, the same console and host (build `e3d9ed7`, earlier the same day) failed twice with "Connection failed", `ERRCONNECT_CONNECT_TRANSPORT_FAILED`, after FreeRDP's own second attempt; `rdp-wlog.log` had "expected PDU_TYPE_DEMAND_ACTIVE, got PDU_TYPE_DEACTIVATE_ALL" for each. That is the issue's symptom.
+
+**Windows 11** (192.168.1.15, the T14 host) in the same build: classic as before, 1200 × 720 at 16 bpp, no retry, connected in 1,662 ms, first update 1,911 ms after activation, peak heap 10,649K (T14 run 2: 10,656–10,659K).
+
+**Not covered:** Desktop Sharing mode; the GNOME version and encoder; an Old console's "Host needs a New 3DS".
+
 ## Open items
 
-- **The hardware run above**, in both modes. It is what the issue's "done when" asks for.
+- **Desktop Sharing** on hardware, the GNOME version and encoder for the matrix, and an Old console if one becomes available.
+- **Peak heap after the redirection fix** on hardware (expected about 39 MB at 1200 × 720).
+
 - **Speed on the ARM11.** RemoteFX progressive is decoded in software on one core at 804 MHz, with no NEON. If it is too slow at larger desktops, the first things to try are a smaller desktop on the host (GNOME's Desktop Sharing follows the host's monitor), and then a decoder thread on the New 3DS's second application core.
 - **Progressive's memory** grows with the tiles a host has sent: about 75K each, mostly FreeRDP's buffers for progressive refinement. A narrower upstream patch could keep only the pixels for tiles that are already final.
 - **AVC** stays off until T16's problems (delay, wrong pictures, the crash at 1200 × 720) are solved.

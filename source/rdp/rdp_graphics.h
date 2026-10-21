@@ -28,6 +28,12 @@ void rdp_graphics_confirm_active(rdpSettings *settings);
 bool rdp_graphics_start(freerdp *instance);
 void rdp_graphics_stop(freerdp *instance);
 
+/*
+ * A server redirection inside the session has connected again (T18):
+ * FreeRDP has set its decoders up afresh, PostConnect is not called again.
+ */
+void rdp_graphics_reconnected(rdpContext *context);
+
 /* Session loop, between updates: write a requested snapshot. */
 void rdp_graphics_poll(rdpContext *context);
 

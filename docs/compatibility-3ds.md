@@ -17,7 +17,7 @@ What the evidence supports today, and nothing more:
 
 **Old-class hardware is out of scope for T14** (the project owner, 21 October 2026): no Old 3DS, Old 3DS XL or Old 2DS is available to test with. Their rows stay **untested** and Old-class support stays a goal for a later task, not a release promise. The 268 MHz row is the closest estimate available meanwhile.
 
-Windows Home editions cannot host Remote Desktop and are out of scope ([technical basis](technical-basis.md#feasibility-evidence-and-limits)). **GNOME Remote Desktop** needs the graphics pipeline, which only New consoles run ([T18](pipeline-3ds.md)); its rows are [below](#matrix-gnome-remote-desktop). It is not part of the statement until a logged hardware run fills them.
+Windows Home editions cannot host Remote Desktop and are out of scope ([technical basis](technical-basis.md#feasibility-evidence-and-limits)). **GNOME Remote Desktop** needs the graphics pipeline, which only New consoles run ([T18](pipeline-3ds.md)); its rows are [below](#matrix-gnome-remote-desktop). Remote Login works on a New 2DS XL; Desktop Sharing has not been run on hardware.
 
 Update this statement whenever a matrix row changes. A host or device is added to **Tested** only after a logged run of the whole [procedure](#procedure).
 
@@ -40,12 +40,12 @@ Server rows: a Server host without the Remote Desktop Session Host role allows t
 
 ## Matrix: GNOME Remote Desktop
 
-GNOME refuses any client without the graphics pipeline, 32 bpp and the `drdynvc` channel. The client connects to it again with the pipeline on a New console, at 804 MHz with the L2 cache, decoding RemoteFX progressive; an Old console says "Host needs a New 3DS" ([T18](pipeline-3ds.md#how-a-connection-goes-now)). Only the [loopback check](pipeline-3ds.md#desktop-loopback-check) against a GNOME-like FreeRDP server has run so far.
+GNOME refuses any client without the graphics pipeline, 32 bpp and the `drdynvc` channel. The client connects to it again with the pipeline on a New console, at 804 MHz with the L2 cache, decoding RemoteFX progressive; an Old console says "Host needs a New 3DS" ([T18](pipeline-3ds.md#how-a-connection-goes-now)). Remote Login has run on hardware ([T18 results](pipeline-3ds.md#hardware-results)); Desktop Sharing has run only in the [loopback check](pipeline-3ds.md#desktop-loopback-check).
 
 | Host | Console | Hardware encoder | Codec | Connects | Frame rate and input usable | Update timings | Peak heap | Source |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | GNOME Remote Desktop, **Desktop Sharing** (version not yet recorded) | New 3DS / New 2DS XL | Untested | Untested (RemoteFX progressive expected) | Untested | Untested | Untested | Untested | [procedure](pipeline-3ds.md#hardware-test-procedure) |
-| GNOME Remote Desktop, **Remote Login** (GDM, then redirection over RDSTLS) | New 3DS / New 2DS XL | Untested | Untested | Untested | Untested | Untested | Untested | |
+| GNOME Remote Desktop, **Remote Login** (GDM, then redirection over RDSTLS); version not recorded | **New 2DS XL**, 804 MHz + L2 (switched on by the pipeline) | Not recorded | RemoteFX progressive (AVC not offered) | **Pass**: classic refused, pipeline, two redirections over RDSTLS, 2,427 ms | **Pass**, reported usable | Decode mean 23.9 ms per update (max 392 ms); frame mean 49 ms; input 66–135 ms (one 5.9 s outlier at logoff) | 54,993K of 90,168K (before the redirection fix) | [T18](pipeline-3ds.md#hardware-results) |
 | GNOME Remote Desktop, either mode | **Old 3DS / Old 2DS** | | | Expected to refuse with **"Host needs a New 3DS"**: untested on hardware | | | | |
 
 A GNOME row is filled from the `rdp matrix: pipeline` lines ([below](#what-the-log-records)) together with the GNOME version and whether the host has a hardware H.264 encoder, which the client cannot learn.
@@ -186,4 +186,4 @@ What the client cannot learn from the connection is the Windows version, edition
 - **Windows 11 row gaps:** rejected, changed and expired certificates, and reconnecting with **A** after a lost connection (the [T13 procedure](profiles-3ds.md#hardware-test-procedure) covers them).
 - **The fourth connection timing out** in T06 after three good sessions did not recur in run 2 (four connections); keep watching for it.
 - **Old-class decision:** once an Old console has run the procedure, decide whether to support it, and at which desktop sizes.
-- **GNOME rows:** a run of the [T18 procedure](pipeline-3ds.md#hardware-test-procedure) in Desktop Sharing and Remote Login mode.
+- **GNOME rows:** Desktop Sharing, the GNOME version and encoder, and an Old console ([T18 procedure](pipeline-3ds.md#hardware-test-procedure)); Remote Login is done.

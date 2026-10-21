@@ -85,6 +85,7 @@ static bool s_cert_decided; /* a callback decided the certificate on this connec
 static bool s_user_abort;   /* rdp_abort() was called */
 static net_stage s_net_failed; /* where our TCP connect failed; NET_STAGE_COUNT if it did not */
 static bool s_pipeline;     /* this connection attempt offers the graphics pipeline (T18) */
+static bool s_redirected;   /* connecting again inside the session, until it is active (T18) */
 
 /*
  * Hosts that refused classic graphics in this run (T18): the next
@@ -558,12 +559,20 @@ static void rdp_state_changed(void *context, const StateChangedEventArgs *e)
 	rdpContext *rdp_context = context;
 	bool first_mcs;
 	bool reconnect;
+	bool reactivated;
 
 	EnterCriticalSection(&s_lock);
 	copy_text(s_status.state, sizeof(s_status.state), freerdp_state_string(e->newState));
 	first_mcs = e->newState >= CONNECTION_STATE_MCS_CREATE_REQUEST && s_status.stage < RDP_STAGE_SESSION;
 	/* A new connection inside the session: a server redirection, as GNOME's Remote Login does after its login screen (T18). */
 	reconnect = e->newState == CONNECTION_STATE_MCS_CREATE_REQUEST && s_status.connected;
+	if (reconnect) {
+		s_redirected = true;
+	}
+	reactivated = e->newState == CONNECTION_STATE_ACTIVE && s_redirected;
+	if (reactivated) {
+		s_redirected = false;
+	}
 	LeaveCriticalSection(&s_lock);
 
 	diag_logf("state %s", freerdp_state_string(e->newState));
@@ -592,6 +601,10 @@ static void rdp_state_changed(void *context, const StateChangedEventArgs *e)
 		LeaveCriticalSection(&s_lock);
 		diag_logf("rdp: connected again inside the session (server redirection), security 0x%08lX %s",
 			(unsigned long)protocol, protocol_name(protocol));
+	}
+	/* FreeRDP set its bitmap update decoders up again for the new connection. */
+	if (reactivated) {
+		rdp_graphics_reconnected(rdp_context);
 	}
 }
 
@@ -1231,6 +1244,7 @@ bool rdp_start(const rdp_target *target, rdp_credentials *credentials)
 	s_target = *target;
 	s_user_abort = false;
 	s_net_failed = NET_STAGE_COUNT;
+	s_redirected = false;
 	/* A host that refused classic graphics earlier in this run gets the pipeline at once (T18). */
 	s_pipeline = target->pipeline_allowed && pipeline_host_known(target->host, target->port);
 	s_status.pipeline = s_pipeline;
