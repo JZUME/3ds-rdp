@@ -122,6 +122,7 @@ typedef struct {
 	u32 timeout_ms; /* TCP connect */
 	u16 width;      /* desktop size asked for in the client core data */
 	u16 height;
+	bool log_file;  /* FreeRDP's log goes to rdp-wlog.log; otherwise it is off */
 } rdp_target;
 
 /* "user", "DOMAIN\user" or "user@domain" in user; the domain is split off here. */

@@ -24,11 +24,13 @@
 #include "config/config_file.h"
 #include "config/known_hosts.h"
 #include "config/profiles.h"
+#include "config/settings.h"
 #include "rdp/trust.h"
 #include "rdp_cert.h"
 
 #define FILES_DIR "config-host-files"
 #define PROFILES_FILE FILES_DIR "/profiles.cfg"
+#define SETTINGS_FILE FILES_DIR "/settings.cfg"
 #define CA_FILE FILES_DIR "/ca-certs.pem"
 #define DAY (24 * 60 * 60L)
 
@@ -151,6 +153,8 @@ static void test_profiles(void)
 	CHECK(strcmp(profile_size_name(&list.items[1]), "1200x720") == 0);
 	/* ok-host keeps its section but loses the bad port, the unknown key and the long user. */
 	CHECK(strcmp(list.items[2].host, "ok-host") == 0 && list.items[2].port == 3389 && list.items[2].user[0] == '\0');
+	/* No size: the default desktop size from the Settings tab. */
+	CHECK(list.items[2].width == 0 && list.items[2].height == 0);
 	/* password, "bad host" (and its section), 99999, colour, the long line, the section with no host. */
 	CHECK(skipped == 7);
 
@@ -160,6 +164,7 @@ static void test_profiles(void)
 	CHECK(strstr(saved, "Hunter2Secret") == NULL);
 	CHECK(strstr(saved, "password=") == NULL);
 	CHECK(strstr(saved, "user=DESKTOP\\casey\n") != NULL);
+	CHECK(strstr(saved, "host=ok-host\nport=3389\nuser=\nsize=default\n") != NULL);
 	CHECK(!exists(PROFILES_FILE ".tmp"));
 
 	/* Round trip. */
@@ -195,12 +200,30 @@ static void test_profiles(void)
 	}
 	CHECK(list.selected == 0);
 
-	/* Sizes cycle both ways. */
+	/* Sizes cycle both ways, through the default after the largest. */
 	profile_defaults(&p);
+	CHECK(p.width == 0 && p.height == 0 && strcmp(profile_size_name(&p), "default") == 0);
 	profile_cycle_size(&p, -1);
 	CHECK(p.width == 1200 && p.height == 720);
 	profile_cycle_size(&p, 1);
+	CHECK(p.width == 0 && p.height == 0);
+	profile_cycle_size(&p, 1);
 	CHECK(p.width == 400 && p.height == 240);
+	profile_cycle_size(&p, -1);
+	CHECK(p.width == 0 && p.height == 0);
+	{
+		u16 w = 0;
+		u16 h = 0;
+
+		/* Without the default (the Settings tab's size), 0 x 0 goes to the first size. */
+		profile_size_step(&w, &h, 1, false);
+		CHECK(w == 400 && h == 240);
+		profile_size_step(&w, &h, -1, false);
+		CHECK(w == 1200 && h == 720);
+		CHECK(!profile_size_parse("default", false, &w, &h));
+		CHECK(profile_size_parse("default", true, &w, &h) && w == 0 && h == 0);
+		CHECK(!profile_size_parse("640x480", true, &w, &h));
+	}
 
 	/* Validation. */
 	CHECK(config_host_valid("DESKTOP-79P3JDR", PROFILE_HOST_MAX));
@@ -210,6 +233,39 @@ static void test_profiles(void)
 	CHECK(!config_host_valid("host\n", PROFILE_HOST_MAX));
 	CHECK(profile_user_valid("Jos\xc3\xa9 Garc\xc3\xad" "a"));
 	CHECK(!profile_user_valid("a\nb"));
+}
+
+/* --- Settings --------------------------------------------------------------- */
+
+static void test_settings(void)
+{
+	app_settings s;
+	app_settings again;
+	size_t skipped = 99;
+
+	printf("settings\n");
+
+	/* A missing file is the defaults: 268 MHz, 400 x 240, no logging. */
+	remove(SETTINGS_FILE);
+	memset(&s, 0xff, sizeof(s));
+	CHECK(!settings_load(&s, SETTINGS_FILE, &skipped));
+	CHECK(skipped == 0);
+	CHECK(!s.fast_cpu && !s.logging && s.width == 400 && s.height == 240);
+
+	/* Hand-edited: bad values keep their defaults, the default size is not a default here. */
+	write_file(SETTINGS_FILE, "# comment\ncpu = 804\nlogging=sometimes\nsize=default\nlogging=on\ncolour=blue\nnonsense\n");
+	CHECK(settings_load(&s, SETTINGS_FILE, &skipped));
+	CHECK(s.fast_cpu && s.logging && s.width == 400 && s.height == 240);
+	CHECK(skipped == 4);
+
+	/* Round trip. */
+	s.width = 1000;
+	s.height = 600;
+	CHECK(settings_save(&s, SETTINGS_FILE));
+	CHECK(strcmp(read_file(SETTINGS_FILE), "# 3DS RDP settings.\ncpu=804\nsize=1000x600\nlogging=on\n") == 0);
+	CHECK(settings_load(&again, SETTINGS_FILE, &skipped) && skipped == 0);
+	CHECK(memcmp(&again, &s, sizeof(s)) == 0);
+	CHECK(!exists(SETTINGS_FILE ".tmp"));
 }
 
 /* --- Atomic writes ---------------------------------------------------------- */
@@ -569,6 +625,7 @@ int main(void)
 	}
 
 	test_profiles();
+	test_settings();
 	test_atomic();
 	test_known_hosts();
 	test_certificates();

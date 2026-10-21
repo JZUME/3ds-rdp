@@ -665,15 +665,20 @@ static bool apply_settings(rdpSettings *settings, const rdp_target *target)
 		freerdp_settings_set_uint32(settings, FreeRDP_KeyboardLayout, 0x0409);
 }
 
-/* FreeRDP and WinPR log to their own file next to diag.log. */
-static void setup_wlog(void)
+/* FreeRDP and WinPR log to their own file next to diag.log, or not at all while logging is off. */
+static void setup_wlog(bool to_file)
 {
 	static bool done;
 	char path[96];
 	FILE *file;
-	wLog *root;
+	wLog *root = WLog_GetRoot();
 
-	if (done) {
+	if (root == NULL) {
+		return;
+	}
+	if (!to_file || done) {
+		/* Logging is changed on the Settings tab, between connections. */
+		WLog_SetLogLevel(root, to_file ? WLOG_INFO : WLOG_OFF);
 		return;
 	}
 	done = true;
@@ -691,8 +696,7 @@ static void setup_wlog(void)
 		}
 	}
 
-	root = WLog_GetRoot();
-	if (root != NULL && WLog_SetLogAppenderType(root, WLOG_APPENDER_FILE)) {
+	if (WLog_SetLogAppenderType(root, WLOG_APPENDER_FILE)) {
 		wLogAppender *appender = WLog_GetLogAppender(root);
 		if (!WLog_ConfigureAppender(appender, "outputfilepath", (void *)DIAG_DIR) ||
 			!WLog_ConfigureAppender(appender, "outputfilename", (void *)RDP_WLOG_FILE) ||
@@ -1006,7 +1010,7 @@ bool rdp_start(const rdp_target *target, rdp_credentials *credentials)
 	s_stage_start_ms = s_start_ms;
 	s_status.running = true;
 
-	setup_wlog();
+	setup_wlog(target->log_file);
 
 	if (!rdp_input_reset()) {
 		rdp_wipe(credentials->password, sizeof(credentials->password));

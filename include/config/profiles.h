@@ -31,7 +31,7 @@ typedef struct {
 	u16 port;
 	/* "user", "DOMAIN\user" or "user@domain"; may be empty (asked for each time). */
 	char user[PROFILE_USER_MAX];
-	u16 width; /* desktop size asked for: one of profile_size() */
+	u16 width; /* desktop size asked for: one of profile_size(), or 0 x 0 for the default (Settings tab) */
 	u16 height;
 } profile;
 
@@ -41,7 +41,7 @@ typedef struct {
 	profile items[PROFILE_MAX];
 } profile_list;
 
-/* Port 3389, no user, 400 x 240, no host. */
+/* Port 3389, no user, the default desktop size, no host. */
 void profile_defaults(profile *p);
 
 /*
@@ -50,9 +50,17 @@ void profile_defaults(profile *p);
  */
 size_t profile_size_count(void);
 void profile_size(size_t index, u16 *width, u16 *height);
-/* "800x480" for the profile's size. */
+/* "800x480" for the profile's size, "default" for 0 x 0. */
 const char *profile_size_name(const profile *p);
-/* Step to the next (+1) or previous (-1) size, wrapping. */
+const char *profile_size_text(u16 width, u16 height);
+/* "800x480" to 800 x 480; "default" to 0 x 0 if allow_default. False for anything else. */
+bool profile_size_parse(const char *value, bool allow_default, u16 *width, u16 *height);
+/*
+ * Step to the next (+1) or previous (-1) size, wrapping; with allow_default
+ * the default (0 x 0) comes after the largest. Anything else goes to the first.
+ */
+void profile_size_step(u16 *width, u16 *height, int step, bool allow_default);
+/* profile_size_step() with the default allowed. */
 void profile_cycle_size(profile *p, int step);
 
 /* Printable, no control characters (a newline would end the line in the file). */

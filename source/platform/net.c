@@ -332,18 +332,12 @@ static int connect_bounded(int fd, const struct sockaddr_in *addr, u32 timeout_m
 	return result;
 }
 
-static int connect_blocking(int fd, const struct sockaddr_in *addr)
-{
-	return try_connect(fd, addr);
-}
-
 /*
  * Resolve, create and connect a TCP socket, logging each stage. Returns the
  * connected socket, or -1 with out describing the failed stage. A socket
  * whose connect failed is closed here.
  */
-static int open_connected(const char *host, u16 port, u32 timeout_ms, bool blocking, net_wait_fn wait,
-	net_result *out)
+static int open_connected(const char *host, u16 port, u32 timeout_ms, net_wait_fn wait, net_result *out)
 {
 	u64 start;
 	struct sockaddr_in addr;
@@ -369,14 +363,10 @@ static int open_connected(const char *host, u16 port, u32 timeout_ms, bool block
 	}
 
 	start = diag_now_ms();
-	err = blocking ? connect_blocking(fd, &addr) : connect_bounded(fd, &addr, timeout_ms, wait, &trace);
+	err = connect_bounded(fd, &addr, timeout_ms, wait, &trace);
 	out->connect_ms = since(start);
-	if (blocking) {
-		snprintf(raw, sizeof(raw), "blocking");
-	} else {
-		snprintf(raw, sizeof(raw), "by %s, polls %d rev 0x%02x recheck %d peek %d so_error %d", trace.by,
-			trace.polls, trace.revents, trace.recheck, trace.peek, trace.so_error);
-	}
+	snprintf(raw, sizeof(raw), "by %s, polls %d rev 0x%02x recheck %d peek %d so_error %d", trace.by,
+		trace.polls, trace.revents, trace.recheck, trace.peek, trace.so_error);
 	if (err == 0) {
 		diag_stage("connect", true, out->connect_ms, "%s:%u [%s]", out->peer, port, raw);
 		return fd;
@@ -397,30 +387,6 @@ static int open_connected(const char *host, u16 port, u32 timeout_ms, bool block
 	return -1;
 }
 
-bool net_tcp_probe(const char *host, u16 port, u32 timeout_ms, bool blocking, net_wait_fn wait, net_result *out)
-{
-	u64 total_start = diag_now_ms();
-	u64 start;
-	int fd;
-
-	memset(out, 0, sizeof(*out));
-
-	fd = open_connected(host, port, timeout_ms, blocking, wait, out);
-	if (fd >= 0) {
-		start = diag_now_ms();
-		shutdown(fd, SHUT_RDWR);
-		if (close(fd) != 0) {
-			fail(out, NET_STAGE_CLOSE, errno, start);
-		} else {
-			diag_stage("close", true, since(start), "fd %d", fd);
-			out->ok = true;
-		}
-	}
-
-	out->total_ms = since(total_start);
-	return out->ok;
-}
-
 int net_tcp_connect(const char *host, u16 port, u32 timeout_ms, net_wait_fn wait, net_result *out)
 {
 	u64 total_start = diag_now_ms();
@@ -428,7 +394,7 @@ int net_tcp_connect(const char *host, u16 port, u32 timeout_ms, net_wait_fn wait
 
 	memset(out, 0, sizeof(*out));
 
-	fd = open_connected(host, port, timeout_ms, false, wait, out);
+	fd = open_connected(host, port, timeout_ms, wait, out);
 	out->ok = fd >= 0;
 	out->total_ms = since(total_start);
 	return fd;
