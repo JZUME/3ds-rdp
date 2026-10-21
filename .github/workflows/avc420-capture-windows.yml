@@ -1,0 +1,51 @@
+name: AVC420 capture for Windows
+
+# The T16 capture client as one Windows .exe, cross-compiled with MinGW-w64,
+# for testing from a stock Windows machine. See docs/avc420-3ds.md.
+
+on:
+  push:
+    paths:
+      - cmake/freerdp-minimal.cmake
+      - cmake/freerdp-avc420-capture*.cmake
+      - scripts/avc420-capture-windows.sh
+      - scripts/freerdp-pins.sh
+      - scripts/freerdp-common.sh
+      - tests/avc420-host/**
+      - .github/workflows/avc420-capture-windows.yml
+  pull_request:
+    paths:
+      - cmake/freerdp-minimal.cmake
+      - cmake/freerdp-avc420-capture*.cmake
+      - scripts/avc420-capture-windows.sh
+      - scripts/freerdp-pins.sh
+      - scripts/freerdp-common.sh
+      - tests/avc420-host/**
+      - .github/workflows/avc420-capture-windows.yml
+  workflow_dispatch:
+
+jobs:
+  windows-capture:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install the MinGW-w64 cross compiler
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake ninja-build mingw-w64 zip
+
+      - name: Build avc420-capture.exe
+        run: ./scripts/avc420-capture-windows.sh
+
+      - name: Upload the zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: avc420-capture-windows
+          path: .freerdp/avc420/windows/avc420-capture/
+
+      - name: Upload the build logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: avc420-capture-windows-logs
+          path: .freerdp/build/*.log
