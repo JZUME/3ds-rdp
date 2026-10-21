@@ -1,0 +1,117 @@
+/*
+ * App settings (the Settings tab). The file, as written:
+ *
+ *   # 3DS RDP settings.
+ *   cpu=268
+ *   size=400x240
+ *   logging=off
+ */
+#include <stdio.h>
+#include <string.h>
+
+#include "config/config_file.h"
+#include "config/profiles.h"
+#include "config/settings.h"
+
+#define LINE_MAX_LEN 64
+
+void settings_defaults(app_settings *s)
+{
+	memset(s, 0, sizeof(*s));
+	profile_size(0, &s->width, &s->height);
+}
+
+/* "on"/"off" and the like into *out; false if it is neither. */
+static bool parse_choice(const char *value, const char *yes, const char *no, bool *out)
+{
+	if (strcmp(value, yes) == 0) {
+		*out = true;
+		return true;
+	}
+	if (strcmp(value, no) == 0) {
+		*out = false;
+		return true;
+	}
+	return false;
+}
+
+bool settings_load(app_settings *s, const char *path, size_t *skipped)
+{
+	char line[LINE_MAX_LEN];
+	size_t dropped = 0;
+	bool too_long = false;
+	FILE *file;
+
+	settings_defaults(s);
+	file = config_open_read(path);
+	if (file == NULL) {
+		if (skipped != NULL) {
+			*skipped = 0;
+		}
+		return false;
+	}
+
+	while (fgets(line, sizeof(line), file) != NULL) {
+		size_t len = strlen(line);
+		char *text;
+		char *eq;
+		char *key;
+		char *value;
+		bool ok;
+
+		/* The rest of a line too long for the buffer: skip it with its start. */
+		if (len > 0 && line[len - 1] != '\n' && !feof(file)) {
+			too_long = true;
+			continue;
+		}
+		if (too_long) {
+			too_long = false;
+			dropped++;
+			continue;
+		}
+
+		text = config_trim(line);
+		if (text[0] == '\0' || text[0] == '#') {
+			continue;
+		}
+		eq = strchr(text, '=');
+		if (eq == NULL) {
+			dropped++;
+			continue;
+		}
+		*eq = '\0';
+		key = config_trim(text);
+		value = config_trim(eq + 1);
+
+		if (strcmp(key, "cpu") == 0) {
+			ok = parse_choice(value, "804", "268", &s->fast_cpu);
+		} else if (strcmp(key, "size") == 0) {
+			ok = profile_size_parse(value, false, &s->width, &s->height);
+		} else if (strcmp(key, "logging") == 0) {
+			ok = parse_choice(value, "on", "off", &s->logging);
+		} else {
+			ok = false;
+		}
+		if (!ok) {
+			dropped++;
+		}
+	}
+	fclose(file);
+
+	if (skipped != NULL) {
+		*skipped = dropped;
+	}
+	return true;
+}
+
+bool settings_save(const app_settings *s, const char *path)
+{
+	char text[160];
+	int n = snprintf(text, sizeof(text), "# 3DS RDP settings.\ncpu=%s\nsize=%s\nlogging=%s\n",
+		s->fast_cpu ? "804" : "268", profile_size_text(s->width, s->height), s->logging ? "on" : "off");
+
+	if (n < 0 || (size_t)n >= sizeof(text)) {
+		return false;
+	}
+	return config_write_atomic(path, text, (size_t)n);
+}

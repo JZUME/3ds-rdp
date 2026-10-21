@@ -30,8 +30,9 @@ u32 platform_keys_up(void);
 bool platform_is_new_3ds(void);
 
 /*
- * New 3DS only: 804 MHz and the L2 cache (on by default), or 268 MHz like
- * an Old 3DS. No effect on an Old 3DS, where fast is always false.
+ * New 3DS only: 804 MHz and the L2 cache, or 268 MHz like an Old 3DS (the
+ * default; the Settings tab changes it). No effect on an Old 3DS, where
+ * fast is always false.
  */
 void platform_set_fast_cpu(bool fast);
 bool platform_fast_cpu(void);

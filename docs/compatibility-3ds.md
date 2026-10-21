@@ -23,7 +23,7 @@ Update this statement whenever a matrix row changes. A host or device is added t
 
 ## Matrix: Windows hosts
 
-All on a New 3DS over LAN Wi-Fi: T05–T07 at the default 268 MHz, T08 onwards at 804 MHz + L2. NLA required on the host in every row: the client offers nothing else.
+All on a New 3DS over LAN Wi-Fi: T05–T07 at 268 MHz (the default then), T08–T09 at 804 MHz + L2 (the default from T08 until the Settings tab made 268 MHz the default again). NLA required on the host in every row: the client offers nothing else.
 
 | Host | NLA (CredSSP) | Wrong password | Certificates | Classic graphics, 16 bpp | 400 × 240 accepted | Larger desktops | Reconnect | Source |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -95,7 +95,7 @@ One pass of this procedure fills one row of the host matrix and one row of the c
 ### Prepare the console
 
 4. Note the model and, if possible, the system version (System Settings, top right). The log header records the model and Wi-Fi bars; check that it does.
-5. Delete `known-hosts` from `sdmc:/3ds/3ds-rdp/` so the certificate cases start clean. Keep the old `diag.log` somewhere else, or note the time, so one run's lines are easy to find.
+5. On the **Settings** tab, set **Logging** to on (it is off by default, and without it there is no `diag.log`) and **CPU** to **804 MHz + L2**. Delete `known-hosts` from `sdmc:/3ds/3ds-rdp/` so the certificate cases start clean. Keep the old `diag.log` somewhere else, or note the time, so one run's lines are easy to find.
 
 ### Run (LAN, good signal)
 
@@ -105,7 +105,7 @@ One pass of this procedure fills one row of the host matrix and one row of the c
 9. **Wrong password:** once, then the right one ([T13 step 5](profiles-3ds.md#hardware-test-procedure)).
 10. **Larger desktops:** change the profile's **Size** to 800 × 480 and then 1200 × 720. At each, the five Start clicks and a window drag; press **Y** for one to one and back.
 11. **Lost connection:** during a session, switch the host's network off (unplug it or disable the adapter) for 10 s, or move the 3DS out of range. Record what the screen says and whether **A** reconnects once the network is back.
-12. **268 MHz** (New consoles only): with no session running, press **↑** (the top-screen harness); the header shows `268 MHz, no L2`. Repeat steps 7 and 10 at 400 × 240 and 1200 × 720. Press **↑** again to go back. This is the Old-class approximation row.
+12. **268 MHz** (New consoles only): with no connection open, set **CPU** on the **Settings** tab to **268 MHz**; the log says `settings: cpu 268 MHz, no L2`. Repeat steps 7 and 10 at 400 × 240 and 1200 × 720. This is the Old-class approximation row.
 
 ### Run (degraded Wi-Fi)
 
@@ -121,15 +121,15 @@ One pass of this procedure fills one row of the host matrix and one row of the c
 
 ### Run 1
 
-New 3DS switched to 268 MHz without L2 on the harness screen, 21 October 2026; reported by the project owner, no logs posted. Host: the Windows 11 machine from T05–T09. **"It all seems to work fine."** Which build, desktop sizes and activities were used was not recorded.
+New 3DS switched to 268 MHz without L2, 21 October 2026; reported by the project owner, no logs posted. Host: the Windows 11 machine from T05–T09. **"It all seems to work fine."** Which build, desktop sizes and activities were used was not recorded.
 
 This is the first interactive session at the Old-class clock speed: the client stays usable at a third of the clock without the L2 cache, on New hardware. It is not an Old-console result (memory and Wi-Fi differ), and it gives no figures: a logged run of [steps 7, 10 and 12](#run-lan-good-signal) would give `rx` busy, `present`, latency and peak heap at 268 MHz for the row above.
 
 ## What the log records
 
-From this build (0.0.15) the log has what a matrix row needs:
+From this change on, the log has what a matrix row needs:
 
-- **Log header:** console family and exact model from the system settings, CPU mode, Wi-Fi bars at start, and the heap limit (`=== 3DS RDP 0.0.15 (T14 compatibility) …, New 3DS (New 2DS XL), cpu 804 MHz + L2, wifi 3/3 ===`).
+- **Log header:** console family and exact model from the system settings, CPU mode, Wi-Fi bars at start, and the heap limit (`=== 3DS RDP 1a2b3c4 (T14 compatibility) …, New 3DS (New 2DS XL), cpu 804 MHz + L2, wifi 3/3 ===`).
 - **Each connection's first line:** model, CPU mode and Wi-Fi bars (`rdp probe 192.168.1.15:3389, desktop 400x240, New 2DS XL, cpu 804 MHz + L2, wifi 3/3`).
 - **At the end of each connection, two `rdp matrix` lines**, after the existing summary:
 

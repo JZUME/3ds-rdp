@@ -10,6 +10,8 @@
  *   user=casey
  *   size=800x480
  *
+ * size=default (or no size) asks for the Settings tab's desktop size.
+ *
  * Read back leniently: unknown keys and invalid values are skipped, and a
  * section without a valid host is dropped.
  */
@@ -41,8 +43,6 @@ void profile_defaults(profile *p)
 {
 	memset(p, 0, sizeof(*p));
 	p->port = PROFILE_DEFAULT_PORT;
-	p->width = s_sizes[0].width;
-	p->height = s_sizes[0].height;
 }
 
 size_t profile_size_count(void)
@@ -70,24 +70,39 @@ static size_t size_index(u16 width, u16 height)
 	return SIZE_COUNT;
 }
 
+const char *profile_size_text(u16 width, u16 height)
+{
+	size_t i = size_index(width, height);
+
+	if (width == 0 && height == 0) {
+		return "default";
+	}
+	return i < SIZE_COUNT ? s_sizes[i].name : "?";
+}
+
 const char *profile_size_name(const profile *p)
 {
-	size_t i = size_index(p->width, p->height);
+	return profile_size_text(p->width, p->height);
+}
 
-	return i < SIZE_COUNT ? s_sizes[i].name : "?";
+void profile_size_step(u16 *width, u16 *height, int step, bool allow_default)
+{
+	/* With allow_default, "default" sits after the largest size: SIZE_COUNT + 1 places. */
+	size_t places = SIZE_COUNT + (allow_default ? 1 : 0);
+	size_t i = size_index(*width, *height);
+
+	if (i == SIZE_COUNT && !(allow_default && *width == 0 && *height == 0)) {
+		i = 0;
+	} else {
+		i = (i + places + (step < 0 ? places - 1 : 1)) % places;
+	}
+	*width = i < SIZE_COUNT ? s_sizes[i].width : 0;
+	*height = i < SIZE_COUNT ? s_sizes[i].height : 0;
 }
 
 void profile_cycle_size(profile *p, int step)
 {
-	size_t i = size_index(p->width, p->height);
-
-	if (i == SIZE_COUNT) {
-		i = 0;
-	} else {
-		i = (i + SIZE_COUNT + (step < 0 ? SIZE_COUNT - 1 : 1)) % SIZE_COUNT;
-	}
-	p->width = s_sizes[i].width;
-	p->height = s_sizes[i].height;
+	profile_size_step(&p->width, &p->height, step, true);
 }
 
 bool profile_user_valid(const char *user)
@@ -110,7 +125,7 @@ bool profile_user_valid(const char *user)
 bool profile_valid(const profile *p)
 {
 	return config_host_valid(p->host, sizeof(p->host)) && p->port != 0 && profile_user_valid(p->user) &&
-		size_index(p->width, p->height) < SIZE_COUNT;
+		(size_index(p->width, p->height) < SIZE_COUNT || (p->width == 0 && p->height == 0));
 }
 
 static bool parse_port(const char *value, u16 *out)
@@ -125,8 +140,13 @@ static bool parse_port(const char *value, u16 *out)
 	return true;
 }
 
-static bool parse_size(const char *value, u16 *width, u16 *height)
+bool profile_size_parse(const char *value, bool allow_default, u16 *width, u16 *height)
 {
+	if (allow_default && strcmp(value, "default") == 0) {
+		*width = 0;
+		*height = 0;
+		return true;
+	}
 	for (size_t i = 0; i < SIZE_COUNT; i++) {
 		if (strcmp(value, s_sizes[i].name) == 0) {
 			*width = s_sizes[i].width;
@@ -228,7 +248,7 @@ bool profile_list_load(profile_list *list, const char *path, size_t *skipped)
 				snprintf(p.user, sizeof(p.user), "%s", value);
 			}
 		} else if (strcmp(key, "size") == 0) {
-			ok = parse_size(value, &p.width, &p.height);
+			ok = profile_size_parse(value, true, &p.width, &p.height);
 		} else {
 			/* Including "password": never read, never written back. */
 			ok = false;

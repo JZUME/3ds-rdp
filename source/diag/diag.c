@@ -24,6 +24,9 @@ extern u32 __ctru_heap_size;
 #define DIAG_SCREEN_MAX 192
 
 static FILE *s_log;
+/* Write to DIAG_LOG_PATH as well as the screen; the app turns it on from its settings. */
+static bool s_to_file = true;
+static bool s_ready;
 static u64 s_start_ms;
 static u32 s_heap_peak;
 static LightLock s_lock;
@@ -89,18 +92,15 @@ static void rotate_log(void)
 	}
 }
 
-bool diag_init(void)
+/* The log file, with its header; the caller holds the lock or no other thread exists. */
+static bool open_file(void)
 {
 	diag_mem mem;
 	char stamp[32] = "unknown time";
 	time_t now = time(NULL);
 	struct tm *tm = localtime(&now);
 
-	s_start_ms = diag_now_ms();
 	diag_mem_sample(&mem);
-
-	mkdir("sdmc:/3ds", 0777);
-	mkdir(DIAG_DIR, 0777);
 	rotate_log();
 	s_log = fopen(DIAG_LOG_PATH, "a");
 
@@ -120,7 +120,7 @@ bool diag_init(void)
 	return s_log != NULL;
 }
 
-void diag_exit(void)
+static void close_file(const char *why)
 {
 	diag_mem mem;
 
@@ -131,9 +131,51 @@ void diag_exit(void)
 	diag_mem_sample(&mem);
 	fprintf(s_log, "mem end heap %luK peak %luK linear free %luK\n", mem.heap_used / 1024,
 		mem.heap_peak / 1024, mem.linear_free / 1024);
-	fprintf(s_log, "=== session end ===\n");
+	fprintf(s_log, "=== %s ===\n", why);
 	fclose(s_log);
 	s_log = NULL;
+}
+
+bool diag_init(void)
+{
+	s_start_ms = diag_now_ms();
+
+	/* The profiles and settings live here too, whether or not there is a log. */
+	mkdir("sdmc:/3ds", 0777);
+	mkdir(DIAG_DIR, 0777);
+	s_ready = true;
+
+	return !s_to_file || open_file();
+}
+
+void diag_exit(void)
+{
+	close_file("session end");
+	s_ready = false;
+}
+
+bool diag_set_file_logging(bool on)
+{
+	bool ok = true;
+
+	if (!s_ready) {
+		s_to_file = on;
+		return true;
+	}
+	diag_lock();
+	s_to_file = on;
+	if (on && s_log == NULL) {
+		ok = open_file();
+	} else if (!on) {
+		close_file("log turned off");
+	}
+	diag_unlock();
+	return ok;
+}
+
+bool diag_file_logging(void)
+{
+	return s_log != NULL;
 }
 
 static void print_line(const char *screen)
