@@ -6,6 +6,6 @@
 #include "app_version_gen.h"
 
 #define APP_NAME "3DS RDP"
-#define APP_MILESTONE "T11 touch pointer"
+#define APP_MILESTONE "T14 compatibility"
 
 #endif

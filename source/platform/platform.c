@@ -8,6 +8,7 @@ static PrintConsole s_panel;
 static PrintConsole s_bottom;
 static bool s_ready;
 static bool s_fast_cpu;
+static const char *s_model = "unknown model";
 static u32 s_flush_us;
 /* Where the bottom consoles print while the keyboard has the screen. */
 static u16 s_bottom_hidden[PLATFORM_BOTTOM_WIDTH * PLATFORM_BOTTOM_HEIGHT];
@@ -16,6 +17,22 @@ static bool s_bottom_is_hidden;
 static u32 ticks_to_us(u64 ticks)
 {
 	return (u32)(ticks / (SYSCLOCK_ARM11 / 1000000));
+}
+
+/* Read once: the model is what a test result is recorded against (T14). */
+static void read_model(void)
+{
+	static const char *const names[] = { "Old 3DS", "Old 3DS XL", "New 3DS", "Old 2DS", "New 3DS XL",
+		"New 2DS XL" };
+	u8 model;
+
+	if (R_FAILED(cfguInit())) {
+		return;
+	}
+	if (R_SUCCEEDED(CFGU_GetSystemModel(&model)) && model < sizeof(names) / sizeof(names[0])) {
+		s_model = names[model];
+	}
+	cfguExit();
 }
 
 bool platform_init(void)
@@ -40,6 +57,7 @@ bool platform_init(void)
 
 	/* The Settings tab picks the CPU speed (268 MHz unless it is changed). */
 	platform_set_fast_cpu(false);
+	read_model();
 	s_ready = true;
 	return true;
 }
@@ -123,6 +141,16 @@ const char *platform_cpu_name(void)
 		return "268 MHz (Old 3DS)";
 	}
 	return s_fast_cpu ? "804 MHz + L2" : "268 MHz, no L2";
+}
+
+const char *platform_model_name(void)
+{
+	return s_model;
+}
+
+u8 platform_wifi_bars(void)
+{
+	return osGetWifiStrength();
 }
 
 void platform_select_top(void)

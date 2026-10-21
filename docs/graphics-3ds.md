@@ -183,7 +183,7 @@ At 400 × 240 Windows lays the desktop out for that size, so the taskbar and a T
 ## Open items
 
 - **Repeated sessions in one app run** on hardware ([above](#hardware-results)), deferred by the project owner. Two connections in separate app runs behaved the same.
-- **Snapshot time** with the 64 KiB buffer is not yet measured on hardware (3.5–3.8 s before it).
+- **Snapshot time** with the 64 KiB buffer: 0.88–0.91 s at 1200 × 720 on a New 2DS XL at 268 MHz ([T14 run 2](compatibility-3ds.md#run-2)), against 3.5–3.8 s at 400 × 240 before it.
 - **Old 3DS budget:** 400 × 240 keeps the surface at 187.5 KiB, but the codec contexts FreeRDP allocates for the desktop size (planar is about 6.7 MB at 800 × 480, [T05](freerdp-3ds.md#hardware-results)) and the bulk compression contexts dominate the heap. The deferred memory pass still applies.
 - **Text** arrives as bitmap updates while the glyph cache is off. T09 decides from traces whether glyph or bitmap caches are worth their memory.
 - **Planar**: Windows answered 16 bpp, so its bitmap updates are interleaved RLE and the planar decoder ([T05](freerdp-3ds.md#hardware-results)) is unused while the client asks for 16 bpp. The memory pass can drop it.

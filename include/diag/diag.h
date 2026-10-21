@@ -28,6 +28,7 @@ typedef struct {
 	u32 heap_peak;   /* highest heap_used seen this session */
 	u32 heap_arena;  /* bytes the heap has taken from the system */
 	u32 linear_free; /* bytes free in the linear (GPU/DMA) heap */
+	u32 heap_limit;  /* the most the heap can take: smaller on an Old 3DS (T14) */
 } diag_mem;
 
 /* False if the log file should be written and could not be opened. */
