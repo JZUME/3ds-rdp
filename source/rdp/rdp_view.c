@@ -895,8 +895,7 @@ static void type_text(void)
 	SwkbdButton pressed;
 
 	/* Unicode text is not typed with Shift or Ctrl held: the lower-screen keyboard and pointer let go too. */
-	release_all();
-	ui_input_enable(false);
+	rdp_screen_suspend();
 	memset(text, 0, sizeof(text));
 	swkbdInit(&kbd, SWKBD_TYPE_NORMAL, 2, TEXT_MAX);
 	swkbdSetHintText(&kbd, "Text to type on the remote desktop");
@@ -910,10 +909,21 @@ static void type_text(void)
 	} else {
 		s_note[0] = '\0';
 	}
+	rdp_screen_restore();
+}
+
+void rdp_screen_suspend(void)
+{
+	release_all();
+	ui_input_enable(false);
+}
+
+void rdp_screen_restore(void)
+{
 	/* The keyboard applet drew over both screens. */
 	s_full = true;
 	s_cursor_dirty = true;
-	ui_input_enable(true);
+	ui_input_enable(s_shown);
 	ui_redraw();
 	rdp_view_panel(NULL, true);
 }
@@ -1190,6 +1200,7 @@ static u32 check_errors(void)
 void rdp_view_panel(const rdp_status *st, bool force)
 {
 	static rdp_status last;
+	static bool have;
 	static u32 calls;
 	const rdp_graphics *gfx;
 	const rdp_perf *perf;
@@ -1200,6 +1211,11 @@ void rdp_view_panel(const rdp_status *st, bool force)
 
 	if (st != NULL) {
 		last = *st;
+		have = true;
+	}
+	/* Forced before the session has painted (the system keyboard from the Clip tab): nothing to show yet. */
+	if (!have) {
+		return;
 	}
 	/* Printing nine rows costs more than presenting a typical update: not every frame. */
 	if (!force && (calls++ % PANEL_EVERY_FRAMES) != 0) {

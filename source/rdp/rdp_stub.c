@@ -2,6 +2,8 @@
  * Built instead of the FreeRDP backend by a plain `make`, which does not
  * link FreeRDP. scripts/freerdp-3ds-build.sh builds the real one.
  */
+#include <string.h>
+
 #include "diag/diag.h"
 #include "rdp/rdp.h"
 
@@ -76,4 +78,42 @@ void rdp_touch_button(rdp_button button, bool down)
 void rdp_touch_click(rdp_button button)
 {
 	(void)button;
+}
+
+/* The system keyboard over a desktop that is never shown. */
+void rdp_screen_suspend(void)
+{
+}
+
+void rdp_screen_restore(void)
+{
+}
+
+/* The clipboard (T15): no session, no channel. */
+void rdp_clip_get(rdp_clip_status *out)
+{
+	memset(out, 0, sizeof(*out));
+}
+
+bool rdp_clip_offer(const char *utf8)
+{
+	(void)utf8;
+	return false;
+}
+
+bool rdp_clip_fetch(void)
+{
+	return false;
+}
+
+size_t rdp_clip_text(char *out, size_t size)
+{
+	if (size > 0) {
+		out[0] = '\0';
+	}
+	return 0;
+}
+
+void rdp_clip_clear(void)
+{
 }

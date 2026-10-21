@@ -41,6 +41,9 @@
  *
  * T10 adds one to one zoom: the viewport then shows a 400 x 240 window of
  * the desktop, panned by the view (rdp/layout.h, rdp_viewport_zoom()).
+ *
+ * T15 adds the clipboard channel, for plain text only, moved one way or
+ * the other only when the user asks (rdp_clip_*()).
  */
 
 #define RDP_HOST_MAX 64
@@ -123,6 +126,7 @@ typedef struct {
 	u16 width;      /* desktop size asked for in the client core data */
 	u16 height;
 	bool log_file;  /* FreeRDP's log goes to rdp-wlog.log; otherwise it is off */
+	bool clipboard; /* join the clipboard channel (T15) */
 } rdp_target;
 
 /* "user", "DOMAIN\user" or "user@domain" in user; the domain is split off here. */
@@ -305,6 +309,15 @@ bool rdp_cursor_get(u32 *generation, rdp_cursor *out);
 /* The host moved the pointer since *generation: true, with the position. */
 bool rdp_pointer_moved(u32 *generation, u16 *x, u16 *y);
 
+/*
+ * The system keyboard is about to open over both screens: let go of every
+ * button and key held on the host and of the lower screen's input.
+ * rdp_screen_restore() once it has closed draws the desktop again and
+ * gives the lower screen its input back if the desktop is shown.
+ */
+void rdp_screen_suspend(void);
+void rdp_screen_restore(void);
+
 /* --- Input (T08), main thread --------------------------------------------- */
 
 typedef enum {
@@ -342,6 +355,53 @@ bool rdp_input_scancode(u16 scancode, bool down, bool repeat);
 size_t rdp_input_text(const char *utf8);
 
 const char *rdp_key_name(rdp_key key);
+
+/* --- Clipboard (T15), main thread ----------------------------------------- */
+
+/*
+ * Plain text only, and only when the user asks: text typed on the 3DS is
+ * offered to the host's clipboard (rdp_clip_offer()), and the host's text
+ * is fetched (rdp_clip_fetch()) only once the host says it has some. The
+ * limits are in rdp/clip.h. Neither text is ever logged or saved; both are
+ * wiped when the session ends. Nothing happens unless rdp_target.clipboard
+ * was set.
+ */
+typedef struct {
+	bool enabled;       /* asked for on this connection */
+	bool ended;         /* the connection is over: both texts wiped, nothing more moves */
+	bool joined;        /* the host joined the channel */
+	bool ready;         /* the host's clipboard is linked: text can go either way */
+	bool host_text;     /* the host's clipboard holds text: rdp_clip_fetch() gets it */
+	u32 host_copies;    /* times the host's clipboard changed */
+	bool fetching;      /* asked the host for its text, no answer yet */
+	bool offered;       /* the 3DS's text is what the host would paste */
+	u32 offer_chars;    /* in the text offered (kept after it is replaced, until it is cleared) */
+	u32 pastes;         /* times the host asked for it */
+	u32 text_seq;       /* changes whenever the text from the host does */
+	u32 text_chars;     /* characters of the host's text kept (rdp_clip_text()) */
+	u32 text_total;     /* in the host's text, before CLIP_KEEP_MAX */
+	u32 dropped;        /* messages over CLIP_PDU_MAX dropped */
+	char note[48];      /* the last thing that happened, for the screen */
+} rdp_clip_status;
+
+void rdp_clip_get(rdp_clip_status *out);
+
+/*
+ * Put UTF-8 text on the host's clipboard (up to CLIP_OFFER_MAX code units:
+ * longer text is cut). It is sent when the host pastes. False without a
+ * clipboard channel or once the connection has ended. Also before the
+ * channel is ready: it is offered then.
+ */
+bool rdp_clip_offer(const char *utf8);
+
+/* Ask for the host's text, if it has some; the answer arrives with a new text_seq. */
+bool rdp_clip_fetch(void);
+
+/* Copy the host's text as kept (UTF-8, '\n' lines) into out; returns its length. */
+size_t rdp_clip_text(char *out, size_t size);
+
+/* Wipe both texts: the host then pastes nothing from the 3DS. */
+void rdp_clip_clear(void);
 
 /* --- Lower-screen pointer (T11), main thread ------------------------------ */
 

@@ -3,7 +3,8 @@
  * settings, transport and certificate callbacks, credentials, and the
  * connection thread. The graphics callbacks (T07) are in rdp_graphics.c,
  * the input queue (T08) in rdp_input.c, the certificate checks and
- * decisions (T13) in rdp_cert.c and rdp_trust.c.
+ * decisions (T13) in rdp_cert.c and rdp_trust.c, the clipboard channel
+ * (T15) in rdp_clipboard.c.
  *
  * Threads: rdp_start(), rdp_get_status(), rdp_decide_certificate(),
  * rdp_abort() and rdp_finish() are called by the main thread. Every FreeRDP
@@ -28,6 +29,7 @@
 #include "rdp/rdp.h"
 #include "rdp/trust.h"
 #include "rdp_cert.h"
+#include "rdp_clipboard.h"
 #include "rdp_graphics.h"
 #include "rdp_input.h"
 
@@ -602,7 +604,7 @@ static BOOL rdp_client_new(freerdp *instance, rdpContext *context)
 	return TRUE;
 }
 
-/* The 3DS client entry point: no command line, no channels, no global init. */
+/* The 3DS client entry point: no command line, no global init. The clipboard is the only channel (T15). */
 static int rdp_client_entry(RDP_CLIENT_ENTRY_POINTS *entry)
 {
 	memset(entry, 0, sizeof(*entry));
@@ -639,7 +641,6 @@ static bool apply_settings(rdpSettings *settings, const rdp_target *target)
 		{ FreeRDP_DeviceRedirection, FALSE },
 		{ FreeRDP_AudioPlayback, FALSE },
 		{ FreeRDP_AudioCapture, FALSE },
-		{ FreeRDP_RedirectClipboard, FALSE },
 	};
 
 	for (size_t i = 0; i < sizeof(bools) / sizeof(bools[0]); i++) {
@@ -656,6 +657,7 @@ static bool apply_settings(rdpSettings *settings, const rdp_target *target)
 	 */
 	return freerdp_settings_set_uint32(settings, FreeRDP_MultitransportFlags, 0) &&
 		rdp_graphics_settings(settings, target->width, target->height) &&
+		rdp_clipboard_settings(settings, target->clipboard) &&
 		freerdp_settings_set_string(settings, FreeRDP_ServerHostname, target->host) &&
 		freerdp_settings_set_uint32(settings, FreeRDP_ServerPort, target->port) &&
 		freerdp_settings_set_uint32(settings, FreeRDP_TcpConnectTimeout, target->timeout_ms) &&
@@ -735,6 +737,7 @@ static void run_session(rdpContext *context)
 			break;
 		}
 		rdp_input_flush(context);
+		rdp_clipboard_poll();
 		start = diag_now_us();
 		ok = freerdp_check_event_handles(context);
 		rdp_graphics_time_rx((u32)(diag_now_us() - start));
@@ -899,6 +902,7 @@ static DWORD WINAPI rdp_thread(LPVOID arg)
 
 	info = freerdp_error_info(instance);
 	freerdp_disconnect(instance);
+	rdp_clipboard_finish();
 	log_heap("after disconnect");
 
 	ok = connected && (error == FREERDP_ERROR_SUCCESS || user_disconnect);
@@ -1003,6 +1007,7 @@ bool rdp_start(const rdp_target *target, rdp_credentials *credentials)
 
 	memset(&s_status, 0, sizeof(s_status));
 	rdp_graphics_reset();
+	rdp_clipboard_reset(target->clipboard);
 	s_target = *target;
 	s_user_abort = false;
 	s_net_failed = NET_STAGE_COUNT;
@@ -1090,10 +1095,14 @@ bool rdp_start(const rdp_target *target, rdp_credentials *credentials)
 		rdp_finish();
 		return fail_setup("state event subscription failed");
 	}
+	if (target->clipboard && !rdp_clipboard_attach(s_context)) {
+		rdp_finish();
+		return fail_setup("clipboard channel not set up");
+	}
 
 	diag_logf("rdp: %s", rdp_backend_version());
-	diag_logf("rdp: %s:%u, NLA only, %ux%u 16 bpp, tcp timeout %lu ms", target->host, target->port,
-		target->width, target->height, (unsigned long)target->timeout_ms);
+	diag_logf("rdp: %s:%u, NLA only, %ux%u 16 bpp, tcp timeout %lu ms, clipboard %s", target->host, target->port,
+		target->width, target->height, (unsigned long)target->timeout_ms, target->clipboard ? "on" : "off");
 
 	/* WinPR's CreateThread, so per-thread state is freed when it exits (T04). */
 	s_thread = CreateThread(NULL, RDP_THREAD_STACK, rdp_thread, s_context, 0, NULL);
@@ -1164,6 +1173,7 @@ void rdp_finish(void)
 		if (PubSub_UnsubscribeStateChanged(s_context->pubSub, rdp_state_changed) < 0) {
 			diag_logf("rdp: state event unsubscribe failed");
 		}
+		rdp_clipboard_detach(s_context);
 		freerdp_client_context_free(s_context);
 		s_context = NULL;
 	}

@@ -2,8 +2,8 @@
 #define UI_UI_SETTINGS_H
 
 /*
- * The Settings tab: the CPU speed, the TCP probe's connect mode, the
- * default desktop size, logging to the SD card, and Help. Private to
+ * The Settings tab: the CPU speed, the default desktop size, logging to
+ * the SD card, the clipboard channel, and Help. Private to
  * source/ui/: ui.c owns the screen. The public calls are in ui/ui.h.
  */
 

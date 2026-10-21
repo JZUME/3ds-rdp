@@ -5,6 +5,7 @@
  *   cpu=268
  *   size=400x240
  *   logging=off
+ *   clipboard=on
  */
 #include <stdio.h>
 #include <string.h>
@@ -19,6 +20,7 @@ void settings_defaults(app_settings *s)
 {
 	memset(s, 0, sizeof(*s));
 	profile_size(0, &s->width, &s->height);
+	s->clipboard = true;
 }
 
 /* "on"/"off" and the like into *out; false if it is neither. */
@@ -89,6 +91,8 @@ bool settings_load(app_settings *s, const char *path, size_t *skipped)
 			ok = profile_size_parse(value, false, &s->width, &s->height);
 		} else if (strcmp(key, "logging") == 0) {
 			ok = parse_choice(value, "on", "off", &s->logging);
+		} else if (strcmp(key, "clipboard") == 0) {
+			ok = parse_choice(value, "on", "off", &s->clipboard);
 		} else {
 			ok = false;
 		}
@@ -107,8 +111,9 @@ bool settings_load(app_settings *s, const char *path, size_t *skipped)
 bool settings_save(const app_settings *s, const char *path)
 {
 	char text[160];
-	int n = snprintf(text, sizeof(text), "# 3DS RDP settings.\ncpu=%s\nsize=%s\nlogging=%s\n",
-		s->fast_cpu ? "804" : "268", profile_size_text(s->width, s->height), s->logging ? "on" : "off");
+	int n = snprintf(text, sizeof(text), "# 3DS RDP settings.\ncpu=%s\nsize=%s\nlogging=%s\nclipboard=%s\n",
+		s->fast_cpu ? "804" : "268", profile_size_text(s->width, s->height), s->logging ? "on" : "off",
+		s->clipboard ? "on" : "off");
 
 	if (n < 0 || (size_t)n >= sizeof(text)) {
 		return false;

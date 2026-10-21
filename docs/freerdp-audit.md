@@ -96,7 +96,7 @@ The authoritative list is [`cmake/freerdp-minimal.cmake`](../cmake/freerdp-minim
 | Build shape | `BUILD_SHARED_LIBS=OFF`, no tests, fuzzers, manpages, WinPR tools, rdtk or third-party | Homebrew has no dynamic loader. |
 | Client | `WITH_CLIENT_COMMON=ON`, `WITH_CLIENT=ON`, `WITH_SAMPLE=ON`; SDL/X11/Wayland off | `libfreerdp-client` provides the context and entry-point API. `sfreerdp` is the thin reference client. |
 | Server | `WITH_SERVER`, `WITH_SHADOW`, `WITH_PROXY` and their interfaces off | The project is client-only. |
-| Channels | `WITH_CHANNELS=OFF`, `WITH_CLIENT_CHANNELS=OFF` | No static or dynamic virtual channels in the first session. Clipboard (T15) is re-enabled individually later. |
+| Channels | `WITH_CHANNELS=ON`, `WITH_CLIENT_CHANNELS=ON`, `CHANNEL_CLIPRDR=ON`, every other `CHANNEL_<NAME>=OFF` | No virtual channels in the first session (`WITH_CHANNELS=OFF` until T15). T15 turned the clipboard back on alone, for plain text, and lists every other channel as off by name ([clipboard-3ds.md](clipboard-3ds.md#build-and-size)). |
 | Crypto | OpenSSL on; `WITH_MBEDTLS`/`WITH_LIBRESSL` off; `WITH_INTERNAL_MD4=ON`, `WITH_INTERNAL_RC4=ON` | See above. |
 | Authentication | `WITH_KRB5`, `WITH_AAD`, `WITH_PCSC`, `WITH_PKCS11`, smart-card emulation and `WITH_SSO_MIB` off; `WITH_JSON_DISABLED=ON` | Username/password logins through NTLMv2 inside CredSSP/SPNEGO (see [Authentication coverage](#authentication-coverage)). Kerberos-only sites are deferred. |
 | Graphics | FFmpeg, OpenH264, AV1, JPEG, swscale/cairo, YUV and OpenCL off; `WITH_SIMD=OFF` | Classic graphics only. The ARM11 has no NEON. |
@@ -111,7 +111,8 @@ Some features cannot be turned off at build time and have to be disabled in `rdp
 | Setting | Value | Why |
 | --- | --- | --- |
 | `FreeRDP_NetworkAutoDetect`, `FreeRDP_SupportHeartbeatPdu`, `FreeRDP_SupportMultitransport` | `FALSE` | **Found during the smoke test.** Each one defaults to `TRUE`, and `client/common/cmdline.c` then forces `DeviceRedirection`, which loads the `rdpdr` channel. With channels compiled out, pre-connect fails with `ERRCONNECT_PRE_CONNECT_FAILED`. |
-| `FreeRDP_DeviceRedirection`, `FreeRDP_AudioPlayback`, `FreeRDP_RedirectClipboard` | `FALSE` | No channels are built. |
+| `FreeRDP_DeviceRedirection`, `FreeRDP_AudioPlayback`, `FreeRDP_AudioCapture` | `FALSE` | Those channels are not built. |
+| `FreeRDP_RedirectClipboard`, `FreeRDP_ClipboardFeatureMask`, `FreeRDP_ThreadingFlags` | The **Clipboard** setting; text both ways, no files; `THREADING_FLAGS_DISABLE_THREADS` | T15: the only channel, with its callbacks on the connection thread ([clipboard-3ds.md](clipboard-3ds.md#settings)). `FALSE` before T15. |
 | `FreeRDP_SupportGraphicsPipeline`, `FreeRDP_RemoteFxCodec`, `FreeRDP_NSCodec`, `FreeRDP_GfxH264` | `FALSE` | Advertise classic bitmap updates and orders only, as T07 requires. |
 | `FreeRDP_ColorDepth` | `16` | Matches the planned RGB565 surface. Confirm against hosts in T07. |
 | `FreeRDP_NlaSecurity` = `TRUE`; `FreeRDP_TlsSecurity`, `FreeRDP_RdpSecurity` = `FALSE` | — | No silent downgrade from NLA during the go/no-go experiments. |
@@ -197,7 +198,7 @@ Portable C that should build unchanged: `utils` (streams, collections, ASN.1, wl
 
 These are not built or linked in this profile.
 
-- **Channels:** All of `channels/*`: clipboard, rdpdr (drive, printer, serial, parallel, smartcard), rdpsnd/audin, rdpgfx, disp, rdpei, geometry/video, rail, tsmf, urbdrc, rdpecam, encomsp, remdesk and ainput.
+- **Channels:** All of `channels/*` but the clipboard client (since T15): rdpdr (drive, printer, serial, parallel, smartcard), rdpsnd/audin, rdpgfx, disp, rdpei, geometry/video, rail, tsmf, urbdrc, rdpecam, encomsp, remdesk and ainput.
 - **Server side:** The server library interface, sample server, shadow server and proxy.
 - **Other clients and tooling:** The X11, Wayland (uwac), SDL, Windows, macOS, iOS and Android clients, rdtk, WinPR tools (makecert, hash), tests, fuzzers, benchmarks and manpages.
 - **Codecs:** FFmpeg (audio/video/swscale), OpenH264, MediaFoundation and MediaCodec, AV1 (aom, dav1d), libyuv, JPEG, cairo, OpenCL and SIMD (SSE/AVX/NEON).
@@ -205,7 +206,7 @@ These are not built or linked in this profile.
 - **Authentication:** Kerberos (MIT/Heimdal), Azure AD (and JSON), PCSC and PKCS#11 smart cards, the SSO MIB and native SSPI.
 - **System libraries:** CUPS, FUSE, uriparser, ICU, systemd/journald, libunwind and execinfo.
 
-Optional channels for later tasks (clipboard in T15, rdpgfx/AVC420 in T16) go back on one at a time with `CHANNEL_<NAME>=ON`. Each one needs its own size and memory measurement.
+Optional channels for later tasks (clipboard in T15, rdpgfx/AVC420 in T16) go back on one at a time with `CHANNEL_<NAME>=ON`. Each one needs its own size and memory measurement. The clipboard is back on since T15, for 26 KB of code in the 3DS build ([measured](clipboard-3ds.md#build-and-size)).
 
 ## Verification performed
 

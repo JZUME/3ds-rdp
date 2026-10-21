@@ -456,6 +456,7 @@ void rdp_probe_start(const profile *target, u32 timeout_ms)
 	s_target.timeout_ms = timeout_ms;
 	ui_profile_desktop(target, &s_target.width, &s_target.height);
 	s_target.log_file = ui_settings()->logging;
+	s_target.clipboard = ui_settings()->clipboard;
 
 	diag_mem_sample(&s_mem_start);
 	s_heap_peak = s_mem_start.heap_used;

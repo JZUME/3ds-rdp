@@ -12,6 +12,7 @@
  *   cpu=268       268 (no L2 cache) or 804 (with it; New 3DS only)
  *   size=400x240  the desktop size for a profile whose size is "default"
  *   logging=off   on: diag.log and rdp-wlog.log on the SD card
+ *   clipboard=on  off: no clipboard channel (T15)
  *
  * Read back leniently: unknown keys and invalid values are skipped and
  * keep their defaults.
@@ -27,9 +28,10 @@ typedef struct {
 	u16 width;     /* one of profile_size(), never the default */
 	u16 height;
 	bool logging; /* the diag log and FreeRDP's log go to the SD card too */
+	bool clipboard; /* join the clipboard channel (T15); text still moves only when asked */
 } app_settings;
 
-/* 268 MHz, 400 x 240, no logging. */
+/* 268 MHz, 400 x 240, no logging, clipboard on. */
 void settings_defaults(app_settings *s);
 
 /*

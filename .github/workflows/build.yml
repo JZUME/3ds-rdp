@@ -50,3 +50,13 @@ jobs:
 
       - name: Build and run tests/config-host
         run: make -C tests/config-host
+
+  clip-host:
+    # The clipboard's text conversions, line wrapping and size guard (T15) on Linux, with ASan and UBSan.
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build and run tests/clip-host
+        run: make -C tests/clip-host

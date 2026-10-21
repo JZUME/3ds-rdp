@@ -5,6 +5,7 @@
  *   CPU        268 MHz      804 MHz + L2 on a New 3DS
  *   Desktop    400x240      for profiles whose size is "default"
  *   Logging    Off          diag.log and rdp-wlog.log on the SD card
+ *   Clipboard  On           the clipboard channel, for text (T15)
  *   Help       Show         version, model, screens and libraries
  *
  * Help replaces the rows until the screen is touched again.
@@ -48,11 +49,12 @@ typedef enum {
 	ROW_CPU,
 	ROW_DESKTOP,
 	ROW_LOGGING,
+	ROW_CLIPBOARD,
 	ROW_HELP,
 	ROW_COUNT,
 } row;
 
-static const char *const s_row_names[ROW_COUNT] = { "CPU", "Desktop", "Logging", "Help" };
+static const char *const s_row_names[ROW_COUNT] = { "CPU", "Desktop", "Logging", "Clipboard", "Help" };
 
 static app_settings s_settings;
 static bool s_loaded;
@@ -121,8 +123,9 @@ const char *ui_profile_size_name(const profile *p)
 
 void settings_log(void)
 {
-	diag_logf("settings: %s, cpu %s, desktop %s, log %s", s_loaded ? "loaded" : "defaults", platform_cpu_name(),
-		profile_size_text(s_settings.width, s_settings.height), s_settings.logging ? "on" : "off");
+	diag_logf("settings: %s, cpu %s, desktop %s, log %s, clipboard %s", s_loaded ? "loaded" : "defaults",
+		platform_cpu_name(), profile_size_text(s_settings.width, s_settings.height), s_settings.logging ? "on" : "off",
+		s_settings.clipboard ? "on" : "off");
 	if (s_skipped > 0) {
 		diag_logf("settings: %lu invalid lines skipped", (unsigned long)s_skipped);
 	}
@@ -140,6 +143,9 @@ static void value_text(row r, char *out, size_t size)
 		break;
 	case ROW_LOGGING:
 		snprintf(out, size, "%s", s_settings.logging ? "On" : "Off");
+		break;
+	case ROW_CLIPBOARD:
+		snprintf(out, size, "%s", s_settings.clipboard ? "On" : "Off");
 		break;
 	default:
 		snprintf(out, size, "Show");
@@ -245,6 +251,11 @@ static void press(row r)
 		if (s_settings.logging) {
 			diag_logf("settings: log to SD card on");
 		}
+		break;
+	case ROW_CLIPBOARD:
+		/* For the next connection: the channel is joined, or not, as a session starts. */
+		s_settings.clipboard = !s_settings.clipboard;
+		diag_logf("settings: clipboard %s", s_settings.clipboard ? "on" : "off");
 		break;
 	case ROW_HELP:
 		s_help = true;

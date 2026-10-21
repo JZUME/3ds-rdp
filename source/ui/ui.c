@@ -1,13 +1,14 @@
 /*
- * The lower screen (T12, T11, T13): a tab bar along the top, then the Keys
- * tab (ui_keyboard.c), the Pad and Touch tabs (ui_pointer.c), the Logs tab
- * (the session panel and the diag log, printed by the platform consoles),
- * the Hosts tab (ui_hosts.c, the connection profiles, shown at start) or
- * the Settings tab (ui_settings.c).
+ * The lower screen (T12, T11, T13, T15): a tab bar along the top, then
+ * the Keys tab (ui_keyboard.c), the Pad and Touch tabs (ui_pointer.c), the
+ * Clip tab (ui_clip.c, the clipboard), the Logs tab (the session panel and
+ * the diag log, printed by the platform consoles), the Hosts tab
+ * (ui_hosts.c, the connection profiles, shown at start) or the Settings
+ * tab (ui_settings.c).
  *
  * The tabs depend on the mode: choosing a host shows Hosts, Settings and
- * Logs, a connection (from its start until it is closed) Keys, Pad, Touch
- * and Logs.
+ * Logs, a connection (from its start until it is closed) Keys, Pad, Touch,
+ * Clip and Logs.
  * Each change of mode goes back to the mode's first tab.
  *
  * The tab bar takes the console rows above the panel (PLATFORM_TAB_ROWS),
@@ -21,6 +22,7 @@
 #include "platform/platform.h"
 #include "rdp/rdp.h"
 #include "ui/ui.h"
+#include "ui_clip.h"
 #include "ui_draw.h"
 #include "ui_hosts.h"
 #include "ui_keyboard.h"
@@ -29,8 +31,8 @@
 #include "ui_top.h"
 
 #define TAB_H (PLATFORM_TAB_ROWS * UI_CHAR_H)
-/* Four session tabs leave room for "no desktop" or the modifiers' initials beside them. */
-#define TAB_W 47
+/* Five session tabs leave room for "no desktop" or the modifiers' initials beside them. */
+#define TAB_W 46
 /* Choosing a host shows nothing beside the tabs: room for "Settings". */
 #define HOST_TAB_W 72
 
@@ -48,17 +50,18 @@ typedef enum {
 	TAB_KEYBOARD,
 	TAB_TRACKPAD,
 	TAB_TOUCH,
+	TAB_CLIP,
 	TAB_LOGS,
 	TAB_HOSTS,
 	TAB_SETTINGS,
 	TAB_COUNT,
 } tab;
 
-static const char *const s_tab_names[TAB_COUNT] = { "Keys", "Pad", "Touch", "Logs", "Hosts", "Settings" };
+static const char *const s_tab_names[TAB_COUNT] = { "Keys", "Pad", "Touch", "Clip", "Logs", "Hosts", "Settings" };
 
 /* The tab bar of each mode, left to right; the first is shown when the mode starts. */
 static const tab s_host_tabs[] = { TAB_HOSTS, TAB_SETTINGS, TAB_LOGS };
-static const tab s_session_tabs[] = { TAB_KEYBOARD, TAB_TRACKPAD, TAB_TOUCH, TAB_LOGS };
+static const tab s_session_tabs[] = { TAB_KEYBOARD, TAB_TRACKPAD, TAB_TOUCH, TAB_CLIP, TAB_LOGS };
 
 #define SESSION_TABS (int)(sizeof(s_session_tabs) / sizeof(s_session_tabs[0]))
 #define HOST_TABS (int)(sizeof(s_host_tabs) / sizeof(s_host_tabs[0]))
@@ -70,6 +73,7 @@ static u32 s_drawn_keyboard;
 static u32 s_drawn_pointer;
 static u32 s_drawn_hosts;
 static u32 s_drawn_settings;
+static u32 s_drawn_clip;
 
 static bool pointer_tab(tab t)
 {
@@ -157,11 +161,14 @@ void ui_redraw(void)
 		hosts_draw(fb, TAB_H);
 	} else if (s_tab == TAB_SETTINGS) {
 		settings_draw(fb, TAB_H);
+	} else if (s_tab == TAB_CLIP) {
+		clip_draw(fb, TAB_H);
 	}
 	s_drawn_keyboard = keyboard_generation();
 	s_drawn_pointer = pointer_generation();
 	s_drawn_hosts = hosts_generation();
 	s_drawn_settings = settings_generation();
+	s_drawn_clip = clip_generation();
 }
 
 static void select_tab(tab next)
@@ -176,6 +183,8 @@ static void select_tab(tab next)
 		pointer_cancel();
 	} else if (s_tab == TAB_SETTINGS) {
 		settings_leave();
+	} else if (s_tab == TAB_CLIP) {
+		clip_leave();
 	}
 	s_tab = next;
 	platform_bottom_console_hidden(next != TAB_LOGS);
@@ -237,6 +246,8 @@ void ui_update(u32 down, u32 held)
 			hosts_touch(touch.px, touch.py, TAB_H);
 		} else if (s_tab == TAB_SETTINGS) {
 			settings_touch(touch.px, touch.py, TAB_H);
+		} else if (s_tab == TAB_CLIP) {
+			clip_touch(touch.px, touch.py, TAB_H);
 		}
 	} else if (held & KEY_TOUCH) {
 		hidTouchRead(&touch);
@@ -250,7 +261,8 @@ void ui_update(u32 down, u32 held)
 
 	if (keyboard_generation() != s_drawn_keyboard || pointer_generation() != s_drawn_pointer ||
 		(s_tab == TAB_HOSTS && hosts_generation() != s_drawn_hosts) ||
-		(s_tab == TAB_SETTINGS && settings_generation() != s_drawn_settings)) {
+		(s_tab == TAB_SETTINGS && settings_generation() != s_drawn_settings) ||
+		(s_tab == TAB_CLIP && clip_generation() != s_drawn_clip)) {
 		ui_redraw();
 	}
 }

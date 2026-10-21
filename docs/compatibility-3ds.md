@@ -11,7 +11,7 @@ What the evidence supports today, and nothing more:
 
 > **Tested:** a **New 2DS XL** at 268 MHz without L2 ([run 2](#run-2)), and a New-family console recorded only as "New 3DS" at 804 MHz + L2 (T05–T09), connecting over home Wi-Fi with a good signal to **Windows 11 Pro, build 26200**, with a local account, Network Level Authentication required and the host's default self-signed certificate. On that host: NLA, the certificate prompt, saving it and connecting again without a prompt, a wrong password reported as such, repeated sessions in one app run with no heap growth, a lost connection reported as such, classic graphics at 16 bpp, and desktop sizes from 400 × 240 to 1200 × 720.
 >
-> **Not tested:** any other Windows version, edition or build; Windows Server; domain accounts; Microsoft accounts; a CA-signed, changed or expired certificate; reconnecting after a lost connection; degraded Wi-Fi; a New 3DS XL; the New 2DS XL at 804 MHz; any Old 3DS, Old 3DS XL or Old 2DS.
+> **Not tested:** any other Windows version, edition or build; Windows Server; domain accounts; Microsoft accounts; a CA-signed, changed or expired certificate; reconnecting after a lost connection; degraded Wi-Fi; the clipboard (T15); a New 3DS XL; the New 2DS XL at 804 MHz; any Old 3DS, Old 3DS XL or Old 2DS.
 >
 > **Old-class consoles are not supported.** Supporting them is still a goal. Nothing measured on New hardware, including the 268 MHz mode, is a result for Old hardware.
 
@@ -64,6 +64,16 @@ Which New model the T05–T09 runs used was not recorded beyond "New 3DS" (befor
 | The 3DS's Wi-Fi lost mid-session | Windows 11 Pro 26200 | New 2DS XL, 268 MHz | | | | **No**, as expected: the session ended at once with "Connection lost" (`ERRCONNECT_CONNECT_TRANSPORT_FAILED`; FreeRDP: "Network interface is not configured"), cleanly, heap back to 1,289K | [run 2](#run-2) |
 | Reconnecting with **A** once the network is back | | | Untested | | | | |
 
+## Matrix: clipboard (T15)
+
+Plain text through the RDP clipboard channel, with the rules in [clipboard-3ds.md](clipboard-3ds.md#the-rules).
+
+| Host | Channel joined, linked | Host → 3DS (**Get**) | 3DS → host (paste) | Not text, too large | **Off** in Settings | Source |
+| --- | --- | --- | --- | --- | --- | --- |
+| Windows 11 Pro, build 26200 | Untested | Untested | Untested | Untested | Untested | |
+| Any other host | Untested | Untested | Untested | Untested | Untested | |
+| FreeRDP 3.32.2 server, loopback on Linux (not a Windows host) | Pass | Pass | Pass | Pass | Pass | [T15 loopback](clipboard-3ds.md#desktop-loopback-check) |
+
 ## Old-class budget
 
 The figures that decide whether Old hardware is possible, and what is known about each. None of them has been measured on an Old console.
@@ -108,17 +118,18 @@ One pass of this procedure fills one row of the host matrix and one row of the c
 9. **Wrong password:** once, then the right one ([T13 step 5](profiles-3ds.md#hardware-test-procedure)).
 10. **Larger desktops:** change the profile's **Size** to 800 × 480 and then 1200 × 720. At each, the five Start clicks and a window drag; press **Y** for one to one and back.
 11. **Lost connection:** during a session, switch the host's network off (unplug it or disable the adapter) for 10 s, or move the 3DS out of range. Record what the screen says and whether **A** reconnects once the network is back.
-12. **268 MHz** (New consoles only): with no connection open, set **CPU** on the **Settings** tab to **268 MHz**; the log says `settings: cpu 268 MHz, no L2`. Repeat steps 7 and 10 at 400 × 240 and 1200 × 720. This is the Old-class approximation row.
+12. **Clipboard:** the [T15 procedure](clipboard-3ds.md#hardware-test-procedure), steps 1–5 at least, at 400 × 240. Fill the [clipboard row](#matrix-clipboard-t15).
+13. **268 MHz** (New consoles only): with no connection open, set **CPU** on the **Settings** tab to **268 MHz**; the log says `settings: cpu 268 MHz, no L2`. Repeat steps 7 and 10 at 400 × 240 and 1200 × 720. This is the Old-class approximation row.
 
 ### Run (degraded Wi-Fi)
 
-13. Move the 3DS away from the access point until the HOME Menu shows **one bar** (or fewer), or put a wall or two between them. Repeat steps 7 and 10 at 400 × 240. The log's `wifi … (min …)` shows what the signal actually was; a run whose minimum stayed at 3 bars is not a degraded run.
+14. Move the 3DS away from the access point until the HOME Menu shows **one bar** (or fewer), or put a wall or two between them. Repeat steps 7 and 10 at 400 × 240. The log's `wifi … (min …)` shows what the signal actually was; a run whose minimum stayed at 3 bars is not a degraded run.
 
 ### Record
 
-14. Exit with **START** and copy `diag.log` and `rdp-wlog.log`. Check neither holds the password.
-15. For each session, copy the two `rdp matrix:` lines, `rdp profile`, `rdp latency … probes`, `rdp present` and `rdp flush`, into a new run section below. Fill the matrix rows from them, and mark anything the run skipped **untested**.
-16. Update the [statement](#supported-host-and-supported-device-statement).
+15. Exit with **START** and copy `diag.log` and `rdp-wlog.log`. Check neither holds the password or any clipboard text.
+16. For each session, copy the two `rdp matrix:` lines, the `rdp clip:` line, `rdp profile`, `rdp latency … probes`, `rdp present` and `rdp flush`, into a new run section below. Fill the matrix rows from them, and mark anything the run skipped **untested**.
+17. Update the [statement](#supported-host-and-supported-device-statement).
 
 ## Hardware results
 
@@ -126,7 +137,7 @@ One pass of this procedure fills one row of the host matrix and one row of the c
 
 New 3DS switched to 268 MHz without L2, 21 October 2026; reported by the project owner, no logs posted. Host: the Windows 11 machine from T05–T09. **"It all seems to work fine."** Which build, desktop sizes and activities were used was not recorded.
 
-This is the first interactive session at the Old-class clock speed: the client stays usable at a third of the clock without the L2 cache, on New hardware. It is not an Old-console result (memory and Wi-Fi differ), and it gives no figures: a logged run of [steps 7, 10 and 12](#run-lan-good-signal) would give `rx` busy, `present`, latency and peak heap at 268 MHz for the row above.
+This is the first interactive session at the Old-class clock speed: the client stays usable at a third of the clock without the L2 cache, on New hardware. It is not an Old-console result (memory and Wi-Fi differ), and it gives no figures: a logged run of [steps 7, 10 and 13](#run-lan-good-signal) would give `rx` busy, `present`, latency and peak heap at 268 MHz for the row above.
 
 ### Run 2
 
@@ -162,13 +173,15 @@ From this change on, the log has what a matrix row needs:
 
   (Illustrative, assembled from earlier runs' figures; not captured from hardware.) The first has the console, the CPU mode, the Wi-Fi bars at the start and the fewest seen while the connection lasted, the negotiated security and the peak heap against the limit. The second has the desktop asked for and what the host negotiated, whether graphics stayed classic, the connection time without user waits, the first update after activation, and the outcome in the same words the screen shows. A connection that failed before graphics shows `0x0 0 bpp -`.
 
+With the clipboard on, one `rdp clip:` line follows them (T15): whether the host's clipboard was linked, how often the host copied, the texts fetched, the 3DS texts offered and how often they were pasted, and the messages over the size limit dropped. It never has the texts.
+
 The existing lines still give the rest: `rdp profile` (the connection thread's busy share, decode, convert, copy), `rdp present` and `rdp flush` (the main thread's cost per frame), and `rdp latency` (input to screen). CPU use in the matrix is the connection thread's `rx` busy share plus the main thread's present and flush per 16.7 ms frame; the client does not measure total CPU load.
 
 What the client cannot learn from the connection is the Windows version, edition and build: RDP does not send them. Those come from step 2.
 
 ## Open items
 
-- **Every untested cell above.** The runs that would change the statement most: **degraded Wi-Fi** (the issue asks for it; [step 13](#run-degraded-wi-fi), about five minutes), a Windows Server host, a Windows 10 host, and any Old console.
+- **Every untested cell above.** The runs that would change the statement most: **degraded Wi-Fi** (the issue asks for it; [step 14](#run-degraded-wi-fi), about five minutes), a Windows Server host, a Windows 10 host, and any Old console.
 - **Windows 11 row gaps:** rejected, changed and expired certificates, and reconnecting with **A** after a lost connection (the [T13 procedure](profiles-3ds.md#hardware-test-procedure) covers them).
 - **The fourth connection timing out** in T06 after three good sessions did not recur in run 2 (four connections); keep watching for it.
 - **Old-class decision:** once an Old console has run the procedure, decide whether to support it, and at which desktop sizes.

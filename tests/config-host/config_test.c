@@ -245,24 +245,30 @@ static void test_settings(void)
 
 	printf("settings\n");
 
-	/* A missing file is the defaults: 268 MHz, 400 x 240, no logging. */
+	/* A missing file is the defaults: 268 MHz, 400 x 240, no logging, the clipboard on. */
 	remove(SETTINGS_FILE);
 	memset(&s, 0xff, sizeof(s));
 	CHECK(!settings_load(&s, SETTINGS_FILE, &skipped));
 	CHECK(skipped == 0);
-	CHECK(!s.fast_cpu && !s.logging && s.width == 400 && s.height == 240);
+	CHECK(!s.fast_cpu && !s.logging && s.clipboard && s.width == 400 && s.height == 240);
+
+	/* A file from before T15 has no clipboard line: it stays on. */
+	write_file(SETTINGS_FILE, "# 3DS RDP settings.\ncpu=268\nsize=400x240\nlogging=off\n");
+	CHECK(settings_load(&s, SETTINGS_FILE, &skipped) && skipped == 0);
+	CHECK(s.clipboard);
 
 	/* Hand-edited: bad values keep their defaults, the default size is not a default here. */
-	write_file(SETTINGS_FILE, "# comment\ncpu = 804\nlogging=sometimes\nsize=default\nlogging=on\ncolour=blue\nnonsense\n");
+	write_file(SETTINGS_FILE, "# comment\ncpu = 804\nlogging=sometimes\nsize=default\nlogging=on\ncolour=blue\nnonsense\n"
+				  "clipboard=maybe\nclipboard = off\n");
 	CHECK(settings_load(&s, SETTINGS_FILE, &skipped));
-	CHECK(s.fast_cpu && s.logging && s.width == 400 && s.height == 240);
-	CHECK(skipped == 4);
+	CHECK(s.fast_cpu && s.logging && !s.clipboard && s.width == 400 && s.height == 240);
+	CHECK(skipped == 5);
 
 	/* Round trip. */
 	s.width = 1000;
 	s.height = 600;
 	CHECK(settings_save(&s, SETTINGS_FILE));
-	CHECK(strcmp(read_file(SETTINGS_FILE), "# 3DS RDP settings.\ncpu=804\nsize=1000x600\nlogging=on\n") == 0);
+	CHECK(strcmp(read_file(SETTINGS_FILE), "# 3DS RDP settings.\ncpu=804\nsize=1000x600\nlogging=on\nclipboard=off\n") == 0);
 	CHECK(settings_load(&again, SETTINGS_FILE, &skipped) && skipped == 0);
 	CHECK(memcmp(&again, &s, sizeof(s)) == 0);
 	CHECK(!exists(SETTINGS_FILE ".tmp"));

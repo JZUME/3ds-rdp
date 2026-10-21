@@ -17,6 +17,7 @@
 
 /* <3ds.h> (through diag.h) must come before WinPR: see docs/winpr-3ds.md. */
 #include "diag/diag.h"
+#include "rdp/clip.h"
 #include "rdp_graphics.h"
 #include "rdp_input.h"
 
@@ -224,40 +225,6 @@ bool rdp_input_key(rdp_key key, bool down, bool repeat)
 	return rdp_input_scancode((u16)s_keys[key].scancode, down, repeat);
 }
 
-/* Decode one UTF-8 sequence; invalid bytes become U+FFFD. Returns the bytes used. */
-static size_t utf8_next(const unsigned char *s, u32 *out)
-{
-	u32 c = s[0];
-	size_t n;
-
-	if (c < 0x80) {
-		*out = c;
-		return 1;
-	}
-	if ((c & 0xE0) == 0xC0) {
-		n = 2;
-		c &= 0x1F;
-	} else if ((c & 0xF0) == 0xE0) {
-		n = 3;
-		c &= 0x0F;
-	} else if ((c & 0xF8) == 0xF0) {
-		n = 4;
-		c &= 0x07;
-	} else {
-		*out = 0xFFFD;
-		return 1;
-	}
-	for (size_t i = 1; i < n; i++) {
-		if ((s[i] & 0xC0) != 0x80) {
-			*out = 0xFFFD;
-			return i;
-		}
-		c = (c << 6) | (s[i] & 0x3F);
-	}
-	*out = c > 0x10FFFF ? 0xFFFD : c;
-	return n;
-}
-
 static bool push_unicode(u16 unit, const char *marker)
 {
 	input_event event = { .type = EVENT_UNICODE, .code = unit, .marker = marker };
@@ -272,7 +239,7 @@ static bool push_unicode(u16 unit, const char *marker)
 
 size_t rdp_input_text(const char *utf8)
 {
-	const unsigned char *p = (const unsigned char *)utf8;
+	const char *p = utf8;
 	const char *marker = "text";
 	size_t sent = 0;
 
@@ -280,7 +247,7 @@ size_t rdp_input_text(const char *utf8)
 		u32 c;
 		bool ok;
 
-		p += utf8_next(p, &c);
+		p += clip_utf8_next(p, &c);
 		if (c == '\r') {
 			continue;
 		}

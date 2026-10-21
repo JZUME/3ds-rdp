@@ -50,10 +50,20 @@ rdp3ds_set(WITH_PROXY_MODULES OFF)
 rdp3ds_set(WITH_PLATFORM_SERVER OFF)
 
 # --- Virtual channels -------------------------------------------------------
-# No static or dynamic channels for the first session. Clipboard (T15) and
-# anything else gets switched back on individually later.
-rdp3ds_set(WITH_CHANNELS OFF)
-rdp3ds_set(WITH_CLIENT_CHANNELS OFF)
+# The clipboard (cliprdr, a static channel) only, for plain text (T15). Every
+# other channel stays off; each one goes back on individually, with its own
+# size and memory measurement. drdynvc off also turns every dynamic channel
+# off, but they are listed so that none comes back with a FreeRDP update.
+rdp3ds_set(WITH_CHANNELS ON)
+rdp3ds_set(WITH_CLIENT_CHANNELS ON)
+rdp3ds_set(CHANNEL_CLIPRDR ON)
+rdp3ds_set(CHANNEL_CLIPRDR_CLIENT ON)
+foreach(channel
+	AINPUT AUDIN DISP DRDYNVC DRIVE ECHO ENCOMSP GEOMETRY GFXREDIR LOCATION
+	PARALLEL PRINTER RAIL RDP2TCP RDPDR RDPEAR RDPECAM RDPEI RDPEMSC RDPEWA
+	RDPGFX RDPSND REMDESK SERIAL SMARTCARD SSHAGENT TELEMETRY TSMF URBDRC VIDEO)
+	rdp3ds_set(CHANNEL_${channel} OFF)
+endforeach()
 
 # --- Crypto / TLS -----------------------------------------------------------
 # libfreerdp's TLS, X.509 and NLA code is written against OpenSSL; mbedTLS

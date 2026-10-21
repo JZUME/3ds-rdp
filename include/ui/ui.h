@@ -10,20 +10,21 @@
 #include "rdp/region.h"
 
 /*
- * The lower screen (T12, T11, T13): tabs picked by touching the tab bar.
- * Choosing a host shows Hosts, Settings and Logs; a connection, from its
- * start until it is closed, Keys, Pad, Touch and Logs. Each change goes
- * back to the first of them.
+ * The lower screen (T12, T11, T13, T15): tabs picked by touching the tab
+ * bar. Choosing a host shows Hosts, Settings and Logs; a connection, from
+ * its start until it is closed, Keys, Pad, Touch, Clip and Logs. Each
+ * change goes back to the first of them.
  *
  * - Keys: a PC keyboard, US ANSI layout, on two pages, sent to the remote
  *   desktop as scancodes, with sticky modifiers.
  * - Pad: a trackpad with Left and Right buttons for the remote pointer.
  * - Touch: a copy of the top screen; touching it points and clicks there.
+ * - Clip: the clipboard, plain text either way, only when asked (T15).
  * - Logs: the session panel and the diag log (T08). While another tab is
  *   shown they go on printing off-screen and come back whole.
  * - Hosts (shown at start, T13): the connection profiles.
  * - Settings: the CPU speed, default desktop size, logging to the SD card,
- *   and Help (version, model, screens, libraries).
+ *   the clipboard channel, and Help (version, model, screens, libraries).
  *
  * Main thread only.
  */
