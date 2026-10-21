@@ -14,8 +14,12 @@
 /* Main thread, before the connection thread starts. */
 void rdp_graphics_reset(void);
 
-/* What the client advertises: classic bitmap updates and orders, pointer shapes, the desktop size. */
-bool rdp_graphics_settings(rdpSettings *settings, u16 width, u16 height);
+/*
+ * What the client advertises: classic bitmap updates and orders, pointer
+ * shapes, the desktop size; with pipeline, the graphics pipeline at 32 bpp
+ * as well (T18).
+ */
+bool rdp_graphics_settings(rdpSettings *settings, u16 width, u16 height, bool pipeline);
 
 /* After FreeRDP has read the host's Demand Active, before it writes the Confirm Active. */
 void rdp_graphics_confirm_active(rdpSettings *settings);

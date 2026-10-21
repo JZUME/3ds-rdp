@@ -1,6 +1,7 @@
 /*
  * Classic graphics for the FreeRDP backend (T07, T08, T09, T10): the
- * capabilities the client advertises, the GDI surface, the 400 x 240
+ * capabilities the client advertises (classic, or the graphics pipeline for
+ * T18, whose decoding is in rdp_pipeline.c), the GDI surface, the 400 x 240
  * viewport (the surface scaled down to fit if it is larger, or a window of
  * it one to one: rdp/layout.h) and the tiles of it that changed,
  * pointer shapes, update counts, the bitmap cache trace, BMP snapshots, and
@@ -22,6 +23,7 @@
 #include "diag/diag.h"
 #include "rdp_graphics.h"
 #include "rdp_input.h"
+#include "rdp_pipeline.h"
 
 #include <winpr/synch.h>
 #include <freerdp/codec/color.h>
@@ -156,6 +158,7 @@ void rdp_graphics_reset(void)
 	s_in_paint = false;
 	memset(&s_perf_logged, 0, sizeof(s_perf_logged));
 	s_frames_logged = 0;
+	rdp_pipeline_reset();
 }
 
 void rdp_graphics_get(rdp_graphics *out)
@@ -171,6 +174,7 @@ void rdp_graphics_get(rdp_graphics *out)
 		out->perf.session_ms = since(s_active_ms);
 	}
 	unlock();
+	rdp_pipeline_get(&out->gfx);
 }
 
 void rdp_request_snapshot(void)
@@ -250,19 +254,27 @@ static bool apply_client_caps(rdpSettings *settings)
 	return true;
 }
 
-bool rdp_graphics_settings(rdpSettings *settings, u16 width, u16 height)
+bool rdp_graphics_settings(rdpSettings *settings, u16 width, u16 height, bool pipeline)
 {
 	static const struct {
 		FreeRDP_Settings_Keys_Bool key;
 		BOOL value;
 	} bools[] = {
-		/* No graphics pipeline and no codecs: classic bitmap updates and orders only. */
-		{ FreeRDP_SupportGraphicsPipeline, FALSE },
+		/* No surface bits codecs, and no AVC in the pipeline (T16 deferred MVD decoding). */
 		{ FreeRDP_RemoteFxCodec, FALSE },
 		{ FreeRDP_NSCodec, FALSE },
 		{ FreeRDP_GfxH264, FALSE },
 		{ FreeRDP_GfxAVC444, FALSE },
 		{ FreeRDP_SurfaceFrameMarkerEnabled, FALSE },
+		/*
+		 * Pipeline only (T18): the drdynvc channel's messages are handled on
+		 * the connection thread, like every other update, rather than on a
+		 * thread of its own. The host's surface cache is the small one
+		 * (4,096 entries rather than 25,600), and only what it fills is kept.
+		 */
+		{ FreeRDP_SynchronousDynamicChannels, TRUE },
+		{ FreeRDP_GfxSmallCache, TRUE },
+		{ FreeRDP_GfxThinClient, FALSE },
 		/* An order the client did not advertise ends the session instead of being painted. */
 		{ FreeRDP_AllowUnanouncedOrdersFromServer, FALSE },
 		/* A host that changes the size on reactivation is followed (rdp_desktop_resize). */
@@ -274,7 +286,8 @@ bool rdp_graphics_settings(rdpSettings *settings, u16 width, u16 height)
 	} uints[] = {
 		{ FreeRDP_PointerCacheSize, RDP_POINTER_CACHE },
 		{ FreeRDP_ColorPointerCacheSize, RDP_POINTER_CACHE },
-		{ FreeRDP_ColorDepth, 16 },
+		/* The ARM11's other core is not used: no decoder thread pools. */
+		{ FreeRDP_ThreadingFlags, THREADING_FLAGS_DISABLE_THREADS },
 	};
 	BYTE *order_support = freerdp_settings_get_pointer_writable(settings, FreeRDP_OrderSupport);
 	char names[96];
@@ -289,6 +302,16 @@ bool rdp_graphics_settings(rdpSettings *settings, u16 width, u16 height)
 		if (!freerdp_settings_set_uint32(settings, uints[i].key, uints[i].value)) {
 			return false;
 		}
+	}
+	/*
+	 * Classic: 16 bpp and no dynamic channels. The pipeline (T18): 32 bpp,
+	 * and the rdpgfx channel inside drdynvc, which GNOME Remote Desktop
+	 * requires; FreeRDP's client loads both when SupportGraphicsPipeline is on.
+	 */
+	if (!freerdp_settings_set_bool(settings, FreeRDP_SupportGraphicsPipeline, pipeline ? TRUE : FALSE) ||
+		!freerdp_settings_set_bool(settings, FreeRDP_SupportDynamicChannels, pipeline ? TRUE : FALSE) ||
+		!freerdp_settings_set_uint32(settings, FreeRDP_ColorDepth, pipeline ? 32 : 16)) {
+		return false;
 	}
 	if (!apply_client_caps(settings) || order_support == NULL ||
 		!freerdp_settings_set_uint32(settings, FreeRDP_DesktopWidth, width) ||
@@ -306,9 +329,14 @@ bool rdp_graphics_settings(rdpSettings *settings, u16 width, u16 height)
 		used = (n < 0 || (size_t)n >= sizeof(names) - used) ? sizeof(names) - 1 : used + (size_t)n;
 	}
 
-	diag_logf("rdp gfx: ask %ux%u 16 bpp, bitmap updates, orders %s", width, height, names);
-	diag_logf("rdp gfx: no surface commands, codecs, GFX, glyph/bitmap/offscreen cache; pointers <= %dx%d",
-		RDP_POINTER_MAX, RDP_POINTER_MAX);
+	if (pipeline) {
+		diag_logf("rdp gfx: ask %ux%u 32 bpp, GRAPHICS PIPELINE (drdynvc, rdpgfx; AVC off), orders %s", width,
+			height, names);
+	} else {
+		diag_logf("rdp gfx: ask %ux%u 16 bpp, bitmap updates, orders %s", width, height, names);
+	}
+	diag_logf("rdp gfx: no surface commands, %s, glyph/bitmap/offscreen cache; pointers <= %dx%d",
+		pipeline ? "surface bits codecs" : "codecs, GFX", RDP_POINTER_MAX, RDP_POINTER_MAX);
 	return true;
 }
 
@@ -582,6 +610,36 @@ static bool ensure_planar(rdpContext *context)
 	return true;
 }
 
+/*
+ * With the graphics pipeline (T18) the host paints through the pipeline's
+ * own decoders (rdp_pipeline.c), and the ones FreeRDP set up at connect for
+ * bitmap updates go unused: planar alone takes about 17 bytes a desktop
+ * pixel. Keep only the small interleaved decoder; planar comes back with
+ * the first 32 bpp bitmap update, if a host ever sends one
+ * (rdp_bitmap_update()). Not fatal: the full set stays if this fails.
+ */
+static void slim_codecs(rdpContext *context)
+{
+	const rdpSettings *settings = context->settings;
+	rdpCodecs *codecs = freerdp_client_codecs_new(freerdp_settings_get_uint32(settings, FreeRDP_ThreadingFlags));
+	diag_mem before;
+	diag_mem after;
+
+	if (codecs == NULL || !freerdp_client_codecs_prepare(codecs, FREERDP_CODEC_INTERLEAVED,
+				      freerdp_settings_get_uint32(settings, FreeRDP_DesktopWidth),
+				      freerdp_settings_get_uint32(settings, FreeRDP_DesktopHeight))) {
+		freerdp_client_codecs_free(codecs);
+		diag_logf("rdp gfx: bitmap update decoders kept");
+		return;
+	}
+	diag_mem_sample(&before);
+	freerdp_client_codecs_free(context->codecs);
+	context->codecs = codecs;
+	diag_mem_sample(&after);
+	diag_logf("rdp gfx: graphics pipeline: bitmap update decoders other than interleaved freed, %luK",
+		(unsigned long)((before.heap_used > after.heap_used ? before.heap_used - after.heap_used : 0) / 1024));
+}
+
 static void record_size(rdpContext *context)
 {
 	const rdpSettings *settings = context->settings;
@@ -612,7 +670,8 @@ static BOOL rdp_desktop_resize(rdpContext *context)
 	record_size(context);
 	diag_logf("rdp gfx: desktop resized to %lux%lu, %lu bpp; %s", (unsigned long)width, (unsigned long)height,
 		(unsigned long)freerdp_settings_get_uint32(context->settings, FreeRDP_ColorDepth), view_text());
-	return ensure_planar(context) ? TRUE : FALSE;
+	/* The graphics pipeline resizes on its Reset Graphics: planar waits for a bitmap update (slim_codecs()). */
+	return s_status.pipeline || ensure_planar(context) ? TRUE : FALSE;
 }
 
 /* --- Bitmap cache trace (T09) -------------------------------------------- */
@@ -654,6 +713,10 @@ static BOOL rdp_bitmap_update(rdpContext *context, const BITMAP_UPDATE *update)
 
 		if (bitmap->bitmapDataStream == NULL) {
 			continue;
+		}
+		/* The graphics pipeline left planar out (slim_codecs()). */
+		if (bitmap->bitsPerPixel == 32 && !ensure_planar(context)) {
+			return FALSE;
 		}
 		hash = bitmap_hash(bitmap);
 		slot = &s_bitmap_seen[hash & (BITMAP_TRACE_SLOTS - 1)];
@@ -1025,6 +1088,7 @@ bool rdp_graphics_start(freerdp *instance)
 	rdpPointer pointer;
 	UINT32 surface_commands;
 	bool classic;
+	bool pipeline;
 
 	if (!gdi_init(instance, PIXEL_FORMAT_RGB16)) {
 		return false;
@@ -1054,22 +1118,25 @@ bool rdp_graphics_start(freerdp *instance)
 	pointer.SetPosition = rdp_pointer_set_position;
 	graphics_register_pointer(context->graphics, &pointer);
 
-	stats_resolve();
-	record_size(context);
-	if (!ensure_planar(context)) {
-		return false;
-	}
-
 	/* A surface frame marker may still be agreed: it carries no pixels. */
 	surface_commands = freerdp_settings_get_uint32(settings, FreeRDP_SurfaceCommandsSupported);
-	classic = (surface_commands & (SURFCMDS_SET_SURFACE_BITS | SURFCMDS_STREAM_SURFACE_BITS)) == 0 &&
-		!freerdp_settings_get_bool(settings, FreeRDP_SupportGraphicsPipeline);
+	pipeline = freerdp_settings_get_bool(settings, FreeRDP_SupportGraphicsPipeline);
+	classic = (surface_commands & (SURFCMDS_SET_SURFACE_BITS | SURFCMDS_STREAM_SURFACE_BITS)) == 0 && !pipeline;
+
+	stats_resolve();
+	record_size(context);
+	if (pipeline) {
+		slim_codecs(context);
+	} else if (!ensure_planar(context)) {
+		return false;
+	}
 
 	s_active_ms = diag_now_ms();
 	s_perf_log_ms = s_active_ms;
 	lock();
 	s_status.active = true;
 	s_status.classic = classic;
+	s_status.pipeline = pipeline;
 	memset(&s_status.perf, 0, sizeof(s_status.perf));
 	setup_view(context->gdi);
 	add_changed(0, 0, RDP_VIEWPORT_WIDTH, RDP_VIEWPORT_HEIGHT);
@@ -1079,7 +1146,7 @@ bool rdp_graphics_start(freerdp *instance)
 		(unsigned long)context->gdi->width, (unsigned long)context->gdi->height,
 		(unsigned long)freerdp_settings_get_uint32(settings, FreeRDP_ColorDepth),
 		(unsigned long)((u32)context->gdi->height * context->gdi->stride / 1024),
-		classic ? "classic updates" : "SURFACE COMMANDS OR GFX NEGOTIATED");
+		classic ? "classic updates" : (pipeline ? "graphics pipeline" : "SURFACE COMMANDS NEGOTIATED"));
 	diag_logf("rdp gfx: desktop %s in the 400x240 viewport", view_text());
 	diag_logf("rdp gfx: surface cmds 0x%lX, pointer cache %lu/%lu, large pointers 0x%lX, fast-path %s",
 		(unsigned long)surface_commands,
@@ -1282,6 +1349,7 @@ void rdp_graphics_poll(rdpContext *context)
 	if (s_status.active && now - s_perf_log_ms >= PERF_LOG_MS) {
 		s_perf_log_ms = now;
 		log_perf(false);
+		rdp_pipeline_log(false);
 	}
 
 	lock();
@@ -1316,7 +1384,8 @@ void rdp_graphics_finish(rdpContext *context)
 	}
 	log_update_types(context->update);
 	diag_logf("rdp gfx: %lux%lu %u bpp %s; %lu updates (%lu in viewport), first %lu ms after activation",
-		(unsigned long)st.width, (unsigned long)st.height, st.color_depth, st.classic ? "classic" : "NOT classic",
+		(unsigned long)st.width, (unsigned long)st.height, st.color_depth,
+		st.classic ? "classic" : (st.pipeline ? "graphics pipeline" : "NOT classic"),
 		(unsigned long)st.frames, (unsigned long)st.viewport_frames, (unsigned long)st.first_frame_ms);
 	diag_logf("rdp gfx: %lu bitmap updates, %lu orders, %lu cache orders, %lu surface bits, %lu resizes",
 		(unsigned long)st.bitmap_updates, (unsigned long)st.orders, (unsigned long)st.cache_orders,
@@ -1347,4 +1416,8 @@ void rdp_graphics_finish(rdpContext *context)
 		(unsigned long)ms_of(st.perf.convert.total_us), (unsigned long)ms_of(st.perf.copy.total_us),
 		(unsigned long)st.perf.send.count, (unsigned long)st.perf.send_errors,
 		(unsigned long)st.perf.input_dropped);
+	if (st.pipeline) {
+		/* With the pipeline, decoding happens outside paint: each frame's commands, then one paint. */
+		rdp_pipeline_log(true);
+	}
 }

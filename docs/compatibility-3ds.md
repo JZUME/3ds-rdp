@@ -17,7 +17,7 @@ What the evidence supports today, and nothing more:
 
 **Old-class hardware is out of scope for T14** (the project owner, 21 October 2026): no Old 3DS, Old 3DS XL or Old 2DS is available to test with. Their rows stay **untested** and Old-class support stays a goal for a later task, not a release promise. The 268 MHz row is the closest estimate available meanwhile.
 
-Windows Home editions cannot host Remote Desktop and are out of scope ([technical basis](technical-basis.md#feasibility-evidence-and-limits)). GNOME Remote Desktop has reached the NLA request ([T05](freerdp-3ds.md#hardware-results)) but not a session; it is not a Windows host and not part of the statement.
+Windows Home editions cannot host Remote Desktop and are out of scope ([technical basis](technical-basis.md#feasibility-evidence-and-limits)). **GNOME Remote Desktop** needs the graphics pipeline, which only New consoles run ([T18](pipeline-3ds.md)); its rows are [below](#matrix-gnome-remote-desktop). It is not part of the statement until a logged hardware run fills them.
 
 Update this statement whenever a matrix row changes. A host or device is added to **Tested** only after a logged run of the whole [procedure](#procedure).
 
@@ -37,6 +37,18 @@ All over LAN Wi-Fi: T05â€“T07 on a "New 3DS" at 268 MHz (the default then), T08â
 | Kerberos-only host or domain | **Not supported**: built without Kerberos (`WITH_KRB5=OFF`, [audit](freerdp-audit.md#authentication-coverage)) | | | | | | | |
 
 Server rows: a Server host without the Remote Desktop Session Host role allows two administrative sessions; record which was used. A Server host with RDS licensing behaves differently in the licensing stage, which no run has seen yet.
+
+## Matrix: GNOME Remote Desktop
+
+GNOME refuses any client without the graphics pipeline, 32 bpp and the `drdynvc` channel. The client connects to it again with the pipeline on a New console, at 804 MHz with the L2 cache, decoding RemoteFX progressive; an Old console says "Host needs a New 3DS" ([T18](pipeline-3ds.md#how-a-connection-goes-now)). Only the [loopback check](pipeline-3ds.md#desktop-loopback-check) against a GNOME-like FreeRDP server has run so far.
+
+| Host | Console | Hardware encoder | Codec | Connects | Frame rate and input usable | Update timings | Peak heap | Source |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| GNOME Remote Desktop, **Desktop Sharing** (version not yet recorded) | New 3DS / New 2DS XL | Untested | Untested (RemoteFX progressive expected) | Untested | Untested | Untested | Untested | [procedure](pipeline-3ds.md#hardware-test-procedure) |
+| GNOME Remote Desktop, **Remote Login** (GDM, then redirection over RDSTLS) | New 3DS / New 2DS XL | Untested | Untested | Untested | Untested | Untested | Untested | |
+| GNOME Remote Desktop, either mode | **Old 3DS / Old 2DS** | | | Expected to refuse with **"Host needs a New 3DS"**: untested on hardware | | | | |
+
+A GNOME row is filled from the `rdp matrix: pipeline` lines ([below](#what-the-log-records)) together with the GNOME version and whether the host has a hardware H.264 encoder, which the client cannot learn.
 
 ## Matrix: consoles
 
@@ -162,6 +174,8 @@ From this change on, the log has what a matrix row needs:
 
   (Illustrative, assembled from earlier runs' figures; not captured from hardware.) The first has the console, the CPU mode, the Wi-Fi bars at the start and the fewest seen while the connection lasted, the negotiated security and the peak heap against the limit. The second has the desktop asked for and what the host negotiated, whether graphics stayed classic, the connection time without user waits, the first update after activation, and the outcome in the same words the screen shows. A connection that failed before graphics shows `0x0 0 bpp -`.
 
+A graphics pipeline session (T18, GNOME) adds **two more `rdp matrix` lines**: the codec that carried most commands with its decode time per command and the frame time, and the pipeline's peak heap, the decoders' memory, the memory the codec kept and the surfaces' ([pipeline-3ds.md](pipeline-3ds.md#what-the-log-records)). The second line above then says `pipeline` instead of `classic`, or `capabilities refused` for a host that refused the client.
+
 The existing lines still give the rest: `rdp profile` (the connection thread's busy share, decode, convert, copy), `rdp present` and `rdp flush` (the main thread's cost per frame), and `rdp latency` (input to screen). CPU use in the matrix is the connection thread's `rx` busy share plus the main thread's present and flush per 16.7 ms frame; the client does not measure total CPU load.
 
 What the client cannot learn from the connection is the Windows version, edition and build: RDP does not send them. Those come from step 2.
@@ -172,3 +186,4 @@ What the client cannot learn from the connection is the Windows version, edition
 - **Windows 11 row gaps:** rejected, changed and expired certificates, and reconnecting with **A** after a lost connection (the [T13 procedure](profiles-3ds.md#hardware-test-procedure) covers them).
 - **The fourth connection timing out** in T06 after three good sessions did not recur in run 2 (four connections); keep watching for it.
 - **Old-class decision:** once an Old console has run the procedure, decide whether to support it, and at which desktop sizes.
+- **GNOME rows:** a run of the [T18 procedure](pipeline-3ds.md#hardware-test-procedure) in Desktop Sharing and Remote Login mode.
