@@ -38,6 +38,11 @@ void platform_set_fast_cpu(bool fast);
 bool platform_fast_cpu(void);
 const char *platform_cpu_name(void);
 
+/* The console model from the system settings, such as "New 2DS XL" or "Old 3DS XL" (T14). */
+const char *platform_model_name(void);
+/* The Wi-Fi signal in bars, 0 to 3, as the HOME Menu shows it (T14). */
+u8 platform_wifi_bars(void);
+
 void platform_select_top(void);
 void platform_select_bottom(void);
 void platform_select_panel(void);
