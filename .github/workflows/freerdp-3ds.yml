@@ -3,10 +3,12 @@ name: 3DS FreeRDP cross-build
 on:
   push:
     paths:
+      - cia/**
       - cmake/**
       - ports/**
       - scripts/freerdp-*
       - scripts/winpr-3ds-build.sh
+      - scripts/cia-tools.sh
       - tests/winpr-3ds/**
       - source/**
       - include/**
@@ -14,10 +16,12 @@ on:
       - .github/workflows/freerdp-3ds.yml
   pull_request:
     paths:
+      - cia/**
       - cmake/**
       - ports/**
       - scripts/freerdp-*
       - scripts/winpr-3ds-build.sh
+      - scripts/cia-tools.sh
       - tests/winpr-3ds/**
       - source/**
       - include/**
@@ -36,12 +40,17 @@ jobs:
       - name: Record toolchain
         run: ./scripts/print-toolchain.sh
 
+      - name: Install makerom and bannertool
+        run: |
+          apt-get update && apt-get install -y --no-install-recommends ca-certificates curl unzip
+          ./scripts/cia-tools.sh
+
       - name: Cross-build OpenSSL, WinPR and FreeRDP, link the WinPR test and the app
         # bash for pipefail, so tee does not hide a failed build
         shell: bash
         env:
           SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: APP_VERSION="${SHA::7}" ./scripts/freerdp-3ds-build.sh | tee freerdp-3ds-report.txt
+        run: APP_VERSION="${SHA::7}" BUILD_CIA=1 ./scripts/freerdp-3ds-build.sh | tee freerdp-3ds-report.txt
 
       - name: Upload binaries and report
         if: always()
@@ -51,6 +60,7 @@ jobs:
           path: |
             freerdp-3ds-report.txt
             3ds-rdp.3dsx
+            3ds-rdp.cia
             build/3ds-rdp.map
             tests/winpr-3ds/winpr-test.3dsx
             tests/winpr-3ds/winpr-test.map

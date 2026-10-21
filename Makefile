@@ -60,6 +60,17 @@ APP_AUTHOR		:=	soup-bowl
 ICON			:=	icon.png
 
 #---------------------------------------------------------------------------------
+# `make cia` (needs makerom and bannertool: scripts/cia-tools.sh installs them)
+# CIA_RSF is the makerom settings, BANNER_IMAGE (256x128) and BANNER_AUDIO (wav)
+# the HOME Menu banner. The title ID is 00040000-000<APP_UNIQUE_ID>00.
+#---------------------------------------------------------------------------------
+APP_PRODUCT_CODE	:=	CTR-H-3RDP
+APP_UNIQUE_ID		:=	0xF3D52
+CIA_RSF			:=	cia/3ds-rdp.rsf
+BANNER_IMAGE		:=	cia/banner.png
+BANNER_AUDIO		:=	cia/banner.wav
+
+#---------------------------------------------------------------------------------
 # options for code generation
 #---------------------------------------------------------------------------------
 ARCH	:=	-march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
@@ -194,7 +205,7 @@ $(shell mkdir -p $(BUILD) && printf '\043define APP_VERSION "%s"\n' '$(APP_VERSI
 	{ cmp -s $(VERSION_H).tmp $(VERSION_H) && rm -f $(VERSION_H).tmp || mv -f $(VERSION_H).tmp $(VERSION_H); })
 endif
 
-.PHONY: all clean toolchain-info
+.PHONY: all cia clean toolchain-info
 
 #---------------------------------------------------------------------------------
 all: $(BUILD) $(GFXBUILD) $(DEPSDIR) $(ROMFS_T3XFILES) $(T3XHFILES)
@@ -216,7 +227,32 @@ endif
 #---------------------------------------------------------------------------------
 clean:
 	@echo clean ...
-	@rm -fr $(BUILD) $(TARGET).3dsx $(OUTPUT).smdh $(TARGET).elf $(GFXBUILD)
+	@rm -fr $(BUILD) $(TARGET).3dsx $(TARGET).cia $(OUTPUT).smdh $(TARGET).elf $(GFXBUILD)
+
+#---------------------------------------------------------------------------------
+# The CIA is made from the same .elf and .smdh as the .3dsx. Its version is
+# APP_VERSION when that is a release number (1.2.3, or 1.2 for 1.2.0), else 0.0.0.
+#---------------------------------------------------------------------------------
+CIA_VERSION	:=	$(subst ., ,$(shell printf '%s' '$(APP_VERSION)' | sed -nE 's/^([0-9]+)\.([0-9]+)(\.([0-9]+))?([^0-9].*)?$$/\1.\2.\4/p' | sed 's/\.$$/.0/'))
+ifeq ($(words $(CIA_VERSION)),3)
+CIA_MAJOR	:=	$(word 1,$(CIA_VERSION))
+CIA_MINOR	:=	$(word 2,$(CIA_VERSION))
+CIA_MICRO	:=	$(word 3,$(CIA_VERSION))
+else
+CIA_MAJOR	:=	0
+CIA_MINOR	:=	0
+CIA_MICRO	:=	0
+endif
+
+cia: all
+	@command -v bannertool >/dev/null && command -v makerom >/dev/null || \
+		{ echo "make cia needs bannertool and makerom on PATH: run scripts/cia-tools.sh" >&2; exit 1; }
+	@bannertool makebanner -i $(BANNER_IMAGE) -a $(BANNER_AUDIO) -o $(BUILD)/banner.bnr
+	@makerom -f cia -o $(OUTPUT).cia -target t -exefslogo -rsf $(CIA_RSF) \
+		-elf $(OUTPUT).elf -icon $(OUTPUT).smdh -banner $(BUILD)/banner.bnr \
+		-major $(CIA_MAJOR) -minor $(CIA_MINOR) -micro $(CIA_MICRO) \
+		-DAPP_PRODUCT_CODE=$(APP_PRODUCT_CODE) -DAPP_UNIQUE_ID=$(APP_UNIQUE_ID)
+	@echo built ... $(TARGET).cia "(version $(CIA_MAJOR).$(CIA_MINOR).$(CIA_MICRO))"
 
 #---------------------------------------------------------------------------------
 toolchain-info:

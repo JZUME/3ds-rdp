@@ -15,18 +15,25 @@ jobs:
       - name: Record toolchain
         run: ./scripts/print-toolchain.sh
 
+      - name: Install makerom and bannertool
+        run: |
+          apt-get update && apt-get install -y --no-install-recommends ca-certificates curl unzip
+          ./scripts/cia-tools.sh
+
       - name: Build
         # The short commit hash is the version; a pull request's merge commit is not the one under review.
         shell: bash
         env:
           SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: make APP_VERSION="${SHA::7}"
+        run: make APP_VERSION="${SHA::7}" cia
 
-      - name: Upload .3dsx
+      - name: Upload .3dsx and .cia
         uses: actions/upload-artifact@v4
         with:
           name: 3ds-rdp
-          path: 3ds-rdp.3dsx
+          path: |
+            3ds-rdp.3dsx
+            3ds-rdp.cia
 
   view-host:
     # The desktop presentation (T09) on Linux, with ASan and UBSan: no devkitARM needed.
