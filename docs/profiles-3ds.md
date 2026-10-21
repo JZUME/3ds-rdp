@@ -20,7 +20,7 @@
 
 ## Profiles
 
-The **Hosts** tab is the third tab on the lower screen, after Keyboard and Logs. The app starts on it, and showing the desktop switches to Keyboard (the profiles cannot change during a connection).
+The **Hosts** tab is the first of the two lower-screen tabs shown while choosing a host, before **Logs**, and the app starts on it. During a connection, from its start until it is closed, the tab bar shows **Keys**, **Pad**, **Touch** and **Logs** instead, starting on **Keys** (the profiles cannot change during a connection); closing it goes back to **Hosts**.
 
 ```
  Keyboard | Logs | Hosts

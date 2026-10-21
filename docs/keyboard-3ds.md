@@ -7,7 +7,7 @@
 
 ## Tabs
 
-Since T11 the tab bar has four tabs, **Keys** (this keyboard, renamed to fit), **Pad**, **Touch** and **Logs**, and shows the modifiers as initials when their names do not fit: see [touch-3ds.md](touch-3ds.md). T13 adds a fifth, **Hosts**, with the connection profiles ([profiles-3ds.md](profiles-3ds.md)): the app now starts on it, and showing the desktop switches from it to **Keys**.
+Since T11 the tab bar has four tabs, **Keys** (this keyboard, renamed to fit), **Pad**, **Touch** and **Logs**, and shows the modifiers as initials when their names do not fit: see [touch-3ds.md](touch-3ds.md). T13 adds **Hosts**, with the connection profiles ([profiles-3ds.md](profiles-3ds.md)). The tabs now depend on the mode: while choosing a host the bar shows **Hosts** (the app starts on it) and **Logs**; from the start of a connection until it is closed, **Keys**, **Pad**, **Touch** and **Logs**, starting on **Keys**.
 
 | Tab | Shows | Notes |
 | --- | --- | --- |
