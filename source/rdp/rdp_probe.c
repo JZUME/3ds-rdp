@@ -45,6 +45,9 @@ static bool s_forgot;
 static diag_mem s_mem_start;
 static u32 s_heap_peak;
 static u32 s_global_peak_start;
+/* The Wi-Fi bars at the start and the fewest seen while connected, so a weak-signal run says so (T14). */
+static u8 s_wifi_start;
+static u8 s_wifi_min;
 /* Pre-fills the next prompt. Kept in memory only, never saved. */
 static char s_last_user[RDP_USER_MAX];
 
@@ -376,6 +379,15 @@ static void report(const rdp_status *st)
 		(unsigned long)st->elapsed_ms, (unsigned long)st->wait_ms, (unsigned long)(s_mem_start.heap_used / 1024),
 		(unsigned long)(s_heap_peak / 1024), (unsigned long)(mem.heap_used / 1024),
 		(unsigned long)(mem.heap_arena / 1024));
+	/* Two lines per connection with a cell for each column of the T14 matrix (docs/compatibility-3ds.md). */
+	diag_logf("rdp matrix: %s, cpu %s, wifi %u/3 (min %u); %s; heap peak %luK of %luK", platform_model_name(),
+		platform_cpu_name(), (unsigned)s_wifi_start, (unsigned)s_wifi_min,
+		st->security[0] ? st->security : "no security", (unsigned long)(s_heap_peak / 1024),
+		(unsigned long)(mem.heap_limit / 1024));
+	diag_logf("rdp matrix: %ux%u -> %ux%u %u bpp %s; connect %lu ms, 1st update %lu ms; %s", s_target.width,
+		s_target.height, gfx->width, gfx->height, gfx->color_depth,
+		gfx->width == 0 ? "-" : (gfx->classic ? "classic" : "NOT classic"), (unsigned long)st->connect_ms,
+		(unsigned long)(gfx->frames > 0 ? gfx->first_frame_ms : 0), rdp_failure_title(st->failure));
 }
 
 /*
@@ -451,13 +463,15 @@ void rdp_probe_start(const profile *target, u32 timeout_ms)
 	s_reported = false;
 	s_view_started = false;
 	s_forgot = false;
+	s_wifi_start = platform_wifi_bars();
+	s_wifi_min = s_wifi_start;
 	s_active = true;
 	rdp_view_reset();
 
 	platform_select_top();
 	clear_rows(ROW_FIRST, ROW_LAST);
-	diag_logf("rdp probe %s:%u, desktop %ux%u, cpu %s", s_target.host, s_target.port, s_target.width,
-		s_target.height, platform_cpu_name());
+	diag_logf("rdp probe %s:%u, desktop %ux%u, %s, cpu %s, wifi %u/3", s_target.host, s_target.port,
+		s_target.width, s_target.height, platform_model_name(), platform_cpu_name(), (unsigned)s_wifi_start);
 
 	/* rdp_start() wipes the password; the user name is not secret. */
 	rdp_start(&s_target, &credentials);
@@ -498,6 +512,13 @@ bool rdp_probe_update(u32 keys_down, u32 keys_held, u32 keys_up)
 
 	sample_heap();
 	rdp_get_status(&st);
+	if (!st.finished) {
+		u8 bars = platform_wifi_bars();
+
+		if (bars < s_wifi_min) {
+			s_wifi_min = bars;
+		}
+	}
 
 	if (st.cert_pending) {
 		if (keys_down & KEY_A) {
