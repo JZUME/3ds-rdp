@@ -28,6 +28,16 @@ jobs:
           name: 3ds-rdp
           path: 3ds-rdp.3dsx
 
+      - name: Build the MVD test
+        # The AVC420 spike's New 3DS decoder test (T16): libctru only.
+        run: make -C tests/mvd-3ds
+
+      - name: Upload the MVD test
+        uses: actions/upload-artifact@v4
+        with:
+          name: mvd-test
+          path: tests/mvd-3ds/mvd-test.3dsx
+
   view-host:
     # The desktop presentation (T09) on Linux, with ASan and UBSan: no devkitARM needed.
     runs-on: ubuntu-latest
@@ -50,3 +60,16 @@ jobs:
 
       - name: Build and run tests/config-host
         run: make -C tests/config-host
+
+  avc420-host:
+    # The AVC420 spike's stream tools (T16) on a synthetic stream: extract, the reference decoder, the comparison.
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg libavcodec-dev libavutil-dev pkg-config
+
+      - name: Build and run tests/avc420-host
+        run: make -C tests/avc420-host
