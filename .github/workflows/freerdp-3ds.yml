@@ -39,7 +39,9 @@ jobs:
       - name: Cross-build OpenSSL, WinPR and FreeRDP, link the WinPR test and the app
         # bash for pipefail, so tee does not hide a failed build
         shell: bash
-        run: ./scripts/freerdp-3ds-build.sh | tee freerdp-3ds-report.txt
+        env:
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: APP_VERSION="${SHA::7}" ./scripts/freerdp-3ds-build.sh | tee freerdp-3ds-report.txt
 
       - name: Upload binaries and report
         if: always()

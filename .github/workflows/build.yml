@@ -16,7 +16,11 @@ jobs:
         run: ./scripts/print-toolchain.sh
 
       - name: Build
-        run: make
+        # The short commit hash is the version; a pull request's merge commit is not the one under review.
+        shell: bash
+        env:
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: make APP_VERSION="${SHA::7}"
 
       - name: Upload .3dsx
         uses: actions/upload-artifact@v4

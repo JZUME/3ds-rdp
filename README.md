@@ -48,6 +48,12 @@ make -C tests/view-host # host test of the desktop presentation (Linux, any C co
 make -C tests/config-host # host test of profiles and certificate decisions (Linux, needs libssl-dev)
 ```
 
+The version the app shows (top screen, **Settings**, the log banner) is the short commit hash, or `dev` outside a git checkout. Set it with `make APP_VERSION=1.2.3`.
+
+### Releases
+
+Publishing a release on GitHub runs [.github/workflows/release.yml](.github/workflows/release.yml): it builds the full client (the FreeRDP cross-build below) with the release tag as its version, dropping a leading `v` (tag `v0.1.0` reports `0.1.0`), and attaches `3ds-rdp.3dsx` to the release.
+
 ### FreeRDP desktop reference build
 
 ```sh

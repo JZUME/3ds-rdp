@@ -177,6 +177,23 @@ ifneq ($(ROMFS),)
 	export _3DSXFLAGS += --romfs=$(CURDIR)/$(ROMFS)
 endif
 
+#---------------------------------------------------------------------------------
+# Version the app reports (include/app_version.h). The release workflow passes
+# APP_VERSION from the release tag; otherwise it is the short commit hash, or
+# "dev" outside a git checkout. The header is only rewritten when the value
+# changes, so the files that include it rebuild then and only then.
+#---------------------------------------------------------------------------------
+APP_VERSION	?=	$(shell git -C $(CURDIR) rev-parse --short HEAD 2>/dev/null)
+ifeq ($(strip $(APP_VERSION)),)
+APP_VERSION	:=	dev
+endif
+VERSION_H	:=	$(CURDIR)/$(BUILD)/app_version_gen.h
+
+ifneq ($(MAKECMDGOALS),clean)
+$(shell mkdir -p $(BUILD) && printf '\043define APP_VERSION "%s"\n' '$(APP_VERSION)' > $(VERSION_H).tmp && \
+	{ cmp -s $(VERSION_H).tmp $(VERSION_H) && rm -f $(VERSION_H).tmp || mv -f $(VERSION_H).tmp $(VERSION_H); })
+endif
+
 .PHONY: all clean toolchain-info
 
 #---------------------------------------------------------------------------------
