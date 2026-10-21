@@ -369,7 +369,7 @@ void hosts_draw(u16 *fb, int top)
 		}
 		snprintf(text, sizeof(text), "%s%s%s:%u", p->user, p->user[0] ? " @ " : "", p->host, p->port);
 		ui_text(fb, 4, y + 1, UI_W - 4, text, active ? COLOR_DIM : COLOR_TEXT);
-		snprintf(text, sizeof(text), "%s  %s", profile_size_name(p), p->user[0] ? "" : "user asked");
+		snprintf(text, sizeof(text), "%s  %s", ui_profile_size_name(p), p->user[0] ? "" : "user asked");
 		ui_text(fb, 12, y + 10, UI_W - 4, text, COLOR_DIM);
 		if (kind != RDP_TRUST_NONE) {
 			const char *what = kind == RDP_TRUST_SAVED ? "cert saved" : "cert this run";

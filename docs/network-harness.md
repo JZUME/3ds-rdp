@@ -11,7 +11,6 @@ The `.3dsx` contains a TCP probe used to check 3DS networking before FreeRDP is 
 | **B** | Cancel the connect in progress (non-blocking mode) and stop the run |
 | **X** | Edit the selected profile's host (software keyboard); with no profile yet, add one |
 | **Y** | Edit the selected profile's port (number pad) |
-| **L** | Toggle connect mode (non-blocking / blocking) for this session only |
 | **SELECT** | RDP connection to the selected profile: asks for the password, then connects through FreeRDP with NLA into a session (T05, T06, [nla-3ds.md](nla-3ds.md)) that receives classic graphics (T07, [graphics-3ds.md](graphics-3ds.md)). Only in the build from `scripts/freerdp-3ds-build.sh` |
 | **←** / **→** | Select the previous or next connection profile (T13). The desktop size is now the profile's **Size** |
 | **START** | Exit |
@@ -53,7 +52,7 @@ Each probe reports these stages in order and stops at the first failure. The soc
 
 DNS uses the system resolver, which applies its own timeout; the harness cannot shorten it. Every other stage is bounded in the default non-blocking mode.
 
-Blocking mode (**L**) swaps the bounded connect for a plain blocking `connect()`. It is a cross-check: if blocking connects succeed where non-blocking ones fail, the harness is at fault rather than the network. Blocking mode has no timeout of ours and cannot be cancelled. On a New 3DS, a blocking connect to a filtered port or an unused address was still waiting after 3 minutes. The mode therefore always starts as non-blocking and is never saved, and the top screen warns while blocking mode is on.
+Blocking mode (**Connect** on the Settings tab) swaps the bounded connect for a plain blocking `connect()`. It is a cross-check: if blocking connects succeed where non-blocking ones fail, the harness is at fault rather than the network. Blocking mode has no timeout of ours and cannot be cancelled. On a New 3DS, a blocking connect to a filtered port or an unused address was still waiting after 3 minutes. The mode therefore defaults to non-blocking, and the top screen warns while blocking mode is on. It used to be toggled with **L** for one session only; it is now a saved setting, chosen on purpose from the Settings tab. The log is only written to the SD card while **Logging** is on there.
 
 The non-blocking connect waits in 20 ms `poll` slices for `POLLOUT`. After each slice:
 

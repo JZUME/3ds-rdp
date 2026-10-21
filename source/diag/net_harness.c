@@ -7,7 +7,6 @@
 
 #include "diag/diag.h"
 #include "diag/net_harness.h"
-#include "graphics/status.h"
 #include "platform/net.h"
 #include "platform/platform.h"
 #include "rdp/rdp.h"
@@ -44,12 +43,16 @@ typedef struct {
 } harness_run;
 
 static harness_config s_config;
-/* Session only: a blocking connect has no timeout of ours, so never persist it. */
-static bool s_blocking;
 static harness_run s_run;
 static bool s_running;
 static bool s_have_result;
 static net_result s_last;
+
+/* Chosen on the Settings tab: a blocking connect has no timeout of ours and cannot be cancelled. */
+static bool blocking(void)
+{
+	return ui_settings()->blocking;
+}
 
 static u32 clamp_u32(u32 value, u32 min, u32 max)
 {
@@ -135,7 +138,7 @@ static u16 target_port(void)
 void net_harness_init(void)
 {
 	load_config();
-	diag_logf("probe timeout %lums %s", (unsigned long)s_config.timeout_ms, s_blocking ? "blocking" : "nonblocking");
+	diag_logf("probe timeout %lums %s", (unsigned long)s_config.timeout_ms, blocking() ? "blocking" : "nonblocking");
 }
 
 void net_harness_legacy_target(const char **host, u16 *port)
@@ -158,10 +161,10 @@ void net_harness_draw(void)
 	}
 	printf("\x1b[12;2Hprofile   %-38.38s", line);
 	printf("\x1b[13;2Hhost      %-38.38s", p != NULL ? p->host : "-");
-	printf("\x1b[14;2Hport      %-5u  size %-10s", target_port(), p != NULL ? profile_size_name(p) : "-");
+	printf("\x1b[14;2Hport      %-5u  size %-18s", target_port(), p != NULL ? ui_profile_size_name(p) : "-");
 	printf("\x1b[15;2Htimeout   %-5lu ms   attempts %-3lu", (unsigned long)s_config.timeout_ms,
 		(unsigned long)s_config.attempts);
-	printf("\x1b[16;2Hconnect   %-30s", s_blocking ? "BLOCKING - no timeout, may hang" : "non-blocking");
+	printf("\x1b[16;2Hconnect   %-30s", blocking() ? "BLOCKING - no timeout, may hang" : "non-blocking");
 
 	if (s_have_result && s_last.ok) {
 		printf("\x1b[18;2Hlast      %-36.36s", "");
@@ -183,12 +186,10 @@ void net_harness_draw(void)
 
 	printf("\x1b[17;2Hstatus    %-36.36s", !net_ready() ? "sockets unavailable" : (s_running ? "running" : "idle"));
 
-	printf("\x1b[21;2HTCP probe: A once  R run x%-3lu  B stop  L mode", (unsigned long)s_config.attempts);
+	printf("\x1b[21;2HTCP probe: A once  R run x%-3lu  B stop", (unsigned long)s_config.attempts);
 	printf("\x1b[22;2HX edit host      Y edit port  </> profile");
 	printf("\x1b[23;2HSELECT connect (RDP)%-12s START exit", rdp_probe_available() ? "" : " (not built)");
-	if (platform_is_new_3ds()) {
-		printf("\x1b[24;2H^/v CPU speed");
-	}
+	printf("\x1b[24;2HCPU, connect mode, log: Settings tab");
 	printf("\x1b[25;2Hlog  %s", DIAG_LOG_PATH);
 }
 
@@ -207,7 +208,7 @@ static void start_run(u32 attempts)
 	s_running = true;
 
 	diag_logf("run: %lu x %s:%u timeout %lums %s", (unsigned long)attempts, target_host(), target_port(),
-		(unsigned long)s_config.timeout_ms, s_blocking ? "blocking" : "nonblocking");
+		(unsigned long)s_config.timeout_ms, blocking() ? "blocking" : "nonblocking");
 }
 
 static void finish_run(bool cancelled)
@@ -263,10 +264,10 @@ static void run_one(void)
 	diag_logf("#%lu %s:%u", (unsigned long)(s_run.done + 1), target_host(), target_port());
 
 	platform_select_top();
-	printf("\x1b[17;2Hstatus    %-36.36s", s_blocking ? "connecting (blocking, no cancel)" : "connecting");
+	printf("\x1b[17;2Hstatus    %-36.36s", blocking() ? "connecting (blocking, no cancel)" : "connecting");
 	platform_flush_screen();
 
-	net_tcp_probe(target_host(), target_port(), s_config.timeout_ms, s_blocking, connect_wait, &s_last);
+	net_tcp_probe(target_host(), target_port(), s_config.timeout_ms, blocking(), connect_wait, &s_last);
 	s_have_result = true;
 	s_run.done++;
 
@@ -319,16 +320,8 @@ void net_harness_update(u32 keys_down, u32 keys_held)
 		ui_profile_edit_host();
 	} else if (keys_down & KEY_Y) {
 		ui_profile_edit_port();
-	} else if (keys_down & KEY_L) {
-		s_blocking = !s_blocking;
-		diag_logf("connect mode %s (this session only)", s_blocking ? "blocking" : "nonblocking");
 	} else if (keys_down & (KEY_DLEFT | KEY_DRIGHT)) {
 		ui_profile_step((keys_down & KEY_DRIGHT) ? 1 : -1);
-	} else if ((keys_down & (KEY_DUP | KEY_DDOWN)) && platform_is_new_3ds()) {
-		/* 268 MHz without the L2 cache approximates an Old 3DS's CPU (T08). */
-		platform_set_fast_cpu(!platform_fast_cpu());
-		diag_logf("cpu %s", platform_cpu_name());
-		graphics_draw_status();
 	} else {
 		return;
 	}

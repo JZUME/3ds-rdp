@@ -442,8 +442,8 @@ void rdp_probe_start(const profile *target, u32 timeout_ms)
 	snprintf(s_target.host, sizeof(s_target.host), "%s", target->host);
 	s_target.port = target->port;
 	s_target.timeout_ms = timeout_ms;
-	s_target.width = target->width;
-	s_target.height = target->height;
+	ui_profile_desktop(target, &s_target.width, &s_target.height);
+	s_target.log_file = ui_settings()->logging;
 
 	diag_mem_sample(&s_mem_start);
 	s_heap_peak = s_mem_start.heap_used;

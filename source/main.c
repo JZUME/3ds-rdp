@@ -26,6 +26,8 @@ int main(int argc, char **argv)
 	if (!platform_init()) {
 		return 1;
 	}
+	/* The CPU speed and whether to log to the SD card come first. */
+	ui_settings_init();
 
 	graphics_draw_status();
 	if (!diag_init()) {

@@ -1,4 +1,4 @@
-# Host test of the T13 profiles, saved certificate decisions and
+# Host test of the T13 profiles, the app settings, saved certificate decisions and
 # certificate checks: the real config_file.c, profiles.c, known_hosts.c,
 # rdp_trust.c and rdp_cert.c, built for Linux against a stand-in for
 # libctru and the system's OpenSSL, with ASan and UBSan.
@@ -14,7 +14,7 @@ CFLAGS	:=	-std=gnu11 -g -O1 -Wall -Wextra -fno-omit-frame-pointer \
 		-Istub -I$(ROOT)/include -I$(ROOT)/source/rdp \
 		-DKNOWN_HOSTS_PATH='"config-host-files/known-hosts"'
 LIBS	:=	-lcrypto
-SOURCES	:=	config_test.c $(ROOT)/source/config/config_file.c $(ROOT)/source/config/profiles.c \
+SOURCES	:=	config_test.c $(ROOT)/source/config/config_file.c $(ROOT)/source/config/profiles.c $(ROOT)/source/config/settings.c \
 		$(ROOT)/source/config/known_hosts.c $(ROOT)/source/rdp/rdp_trust.c $(ROOT)/source/rdp/rdp_cert.c
 
 .PHONY: run clean

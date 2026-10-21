@@ -6,13 +6,14 @@
 #include <stddef.h>
 
 #include "config/profiles.h"
+#include "config/settings.h"
 #include "rdp/region.h"
 
 /*
  * The lower screen (T12, T11, T13): tabs picked by touching the tab bar.
- * Choosing a host shows Hosts and Logs; a connection, from its start until
- * it is closed, Keys, Pad, Touch and Logs. Each change goes back to the
- * first of them.
+ * Choosing a host shows Hosts, Settings and Logs; a connection, from its
+ * start until it is closed, Keys, Pad, Touch and Logs. Each change goes
+ * back to the first of them.
  *
  * - Keys: a PC keyboard, US ANSI layout, on two pages, sent to the remote
  *   desktop as scancodes, with sticky modifiers.
@@ -21,9 +22,25 @@
  * - Logs: the session panel and the diag log (T08). While another tab is
  *   shown they go on printing off-screen and come back whole.
  * - Hosts (shown at start, T13): the connection profiles.
+ * - Settings: the CPU speed, connect mode, default desktop size, logging to
+ *   the SD card, and Help (version, model, screens, libraries).
  *
  * Main thread only.
  */
+
+/*
+ * First, after platform_init() and before diag_init(): load SETTINGS_PATH,
+ * set the CPU speed and whether diag_init() opens the log file.
+ */
+void ui_settings_init(void);
+
+/* The settings as the Settings tab last set them. */
+const app_settings *ui_settings(void);
+
+/* The desktop size to ask for: the profile's, or the Settings tab's if the profile's is "default". */
+void ui_profile_desktop(const profile *p, u16 *width, u16 *height);
+/* "800x480", or "default 400x240". */
+const char *ui_profile_size_name(const profile *p);
 
 /* After net_harness_init(): the first profile may come from its old settings. */
 void ui_init(void);
