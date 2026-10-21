@@ -4,6 +4,10 @@
  * (the session panel and the diag log, printed by the platform consoles)
  * or the Hosts tab (ui_hosts.c, the connection profiles, shown at start).
  *
+ * The tabs depend on the mode: choosing a host shows Hosts and Logs, a
+ * connection (from its start until it is closed) Keys, Pad, Touch and Logs.
+ * Each change of mode goes back to the mode's first tab.
+ *
  * The tab bar takes the console rows above the panel (PLATFORM_TAB_ROWS),
  * so the consoles never print over it. While another tab than Logs is
  * shown the consoles print off-screen (platform_bottom_console_hidden());
@@ -13,6 +17,7 @@
 
 #include "diag/diag.h"
 #include "platform/platform.h"
+#include "rdp/rdp.h"
 #include "ui/ui.h"
 #include "ui_draw.h"
 #include "ui_hosts.h"
@@ -20,7 +25,7 @@
 #include "ui_pointer.h"
 
 #define TAB_H (PLATFORM_TAB_ROWS * UI_CHAR_H)
-/* Five tabs leave room for "no desktop" or the modifiers' initials beside them. */
+/* Four tabs leave room for "no desktop" or the modifiers' initials beside them. */
 #define TAB_W 47
 
 #define COLOR_BAR UI_RGB(0, 0, 0)
@@ -44,7 +49,15 @@ typedef enum {
 
 static const char *const s_tab_names[TAB_COUNT] = { "Keys", "Pad", "Touch", "Logs", "Hosts" };
 
+/* The tab bar of each mode, left to right; the first is shown when the mode starts. */
+static const tab s_host_tabs[] = { TAB_HOSTS, TAB_LOGS };
+static const tab s_session_tabs[] = { TAB_KEYBOARD, TAB_TRACKPAD, TAB_TOUCH, TAB_LOGS };
+
+#define SESSION_TABS (int)(sizeof(s_session_tabs) / sizeof(s_session_tabs[0]))
+#define HOST_TABS (int)(sizeof(s_host_tabs) / sizeof(s_host_tabs[0]))
+
 static bool s_ready;
+static bool s_session;
 static tab s_tab;
 static u32 s_drawn_keyboard;
 static u32 s_drawn_pointer;
@@ -60,18 +73,27 @@ static pointer_mode pointer_tab_mode(tab t)
 	return t == TAB_TOUCH ? POINTER_TOUCH : POINTER_TRACKPAD;
 }
 
+static const tab *mode_tabs(int *count)
+{
+	*count = s_session ? SESSION_TABS : HOST_TABS;
+	return s_session ? s_session_tabs : s_host_tabs;
+}
+
 static void draw_bar(u16 *fb)
 {
 	keyboard_modifier mods[4];
 	int count = keyboard_modifiers(mods);
+	int tab_count;
+	const tab *tabs = mode_tabs(&tab_count);
 	int x = UI_W - 4;
 	int width = 0;
 	bool initials;
 
 	ui_fill(fb, 0, 0, UI_W, TAB_H, COLOR_BAR);
-	for (int t = 0; t < TAB_COUNT; t++) {
-		bool on = t == (int)s_tab;
-		int x0 = t * TAB_W;
+	for (int i = 0; i < tab_count; i++) {
+		tab t = tabs[i];
+		bool on = t == s_tab;
+		int x0 = i * TAB_W;
 
 		ui_fill(fb, x0 + 1, 2, x0 + TAB_W - 1, TAB_H, on ? COLOR_TAB_ON : COLOR_TAB);
 		if (on) {
@@ -81,7 +103,10 @@ static void draw_bar(u16 *fb)
 			on ? COLOR_TAB_TEXT_ON : COLOR_TAB_TEXT);
 	}
 
-	/* Right-aligned: the modifiers that are down, or why keys do nothing. */
+	/* Right-aligned: the modifiers that are down, or why keys do nothing. Choosing a host has no keys. */
+	if (!s_session) {
+		return;
+	}
 	if (!keyboard_enabled()) {
 		x -= ui_text_width("no desktop");
 		ui_text(fb, x, (TAB_H - UI_CHAR_H) / 2, UI_W, "no desktop", COLOR_NOTE);
@@ -91,7 +116,7 @@ static void draw_bar(u16 *fb)
 	for (int i = 0; i < count; i++) {
 		width += ui_text_width(mods[i].name) + (i > 0 ? UI_CHAR_W : 0);
 	}
-	initials = width > x - TAB_COUNT * TAB_W - UI_CHAR_W;
+	initials = width > x - tab_count * TAB_W - UI_CHAR_W;
 	for (int i = count - 1; i >= 0; i--) {
 		char initial[2] = { mods[i].name[0], '\0' };
 		const char *name = initials ? initial : mods[i].name;
@@ -148,7 +173,8 @@ void ui_init(void)
 		return;
 	}
 	s_ready = true;
-	s_tab = TAB_HOSTS;
+	s_session = false;
+	s_tab = s_host_tabs[0];
 	platform_bottom_console_hidden(true);
 	ui_redraw();
 }
@@ -157,16 +183,30 @@ void ui_update(u32 down, u32 held)
 {
 	touchPosition touch;
 	u64 now = diag_now_ms();
+	int tab_count;
+	const tab *tabs;
 
 	if (!s_ready) {
 		return;
 	}
 
+	/*
+	 * A connection started or was closed: the other mode's tabs, from its
+	 * first. No tab is first in one mode and shown in the other, so the
+	 * tab always changes and select_tab() draws the new bar.
+	 */
+	if (rdp_probe_active() != s_session) {
+		s_session = !s_session;
+		diag_logf("ui: %s tabs", s_session ? "session" : "host");
+		select_tab(mode_tabs(&tab_count)[0]);
+	}
+
+	tabs = mode_tabs(&tab_count);
 	if (down & KEY_TOUCH) {
 		hidTouchRead(&touch);
 		if (touch.py < TAB_H) {
-			if (touch.px < TAB_COUNT * TAB_W) {
-				select_tab((tab)(touch.px / TAB_W));
+			if (touch.px < tab_count * TAB_W) {
+				select_tab(tabs[touch.px / TAB_W]);
 			}
 		} else if (s_tab == TAB_KEYBOARD) {
 			keyboard_touch_start(touch.px, touch.py, TAB_H, now);
@@ -195,10 +235,6 @@ void ui_input_enable(bool enabled)
 {
 	keyboard_enable(enabled);
 	pointer_enable(enabled);
-	/* The desktop is shown: the profiles cannot be used now, the keyboard can. */
-	if (enabled && s_ready && s_tab == TAB_HOSTS) {
-		select_tab(TAB_KEYBOARD);
-	}
 }
 
 void ui_touch_mirror(const u16 *viewport, const rdp_rect *rects, size_t count)
