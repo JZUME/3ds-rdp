@@ -22,8 +22,8 @@
  * - Logs: the session panel and the diag log (T08). While another tab is
  *   shown they go on printing off-screen and come back whole.
  * - Hosts (shown at start, T13): the connection profiles.
- * - Settings: the CPU speed, connect mode, default desktop size, logging to
- *   the SD card, and Help (version, model, screens, libraries).
+ * - Settings: the CPU speed, default desktop size, logging to the SD card,
+ *   and Help (version, model, screens, libraries).
  *
  * Main thread only.
  */
@@ -42,7 +42,7 @@ void ui_profile_desktop(const profile *p, u16 *width, u16 *height);
 /* "800x480", or "default 400x240". */
 const char *ui_profile_size_name(const profile *p);
 
-/* After net_harness_init(): the first profile may come from its old settings. */
+/* After net_init(): the first profile may come from the T02 harness's old settings. */
 void ui_init(void);
 
 /* Once a frame, with the frame's buttons: the tab bar and the keyboard read the touchscreen. */
@@ -77,6 +77,17 @@ void ui_profile_edit_port(void);
 
 /* Connect was touched since the last call. */
 bool ui_connect_requested(void);
+
+/* The TCP connect timeout for a connection. */
+u32 ui_connect_timeout_ms(void);
+
+/* --- The top screen while choosing a host (no connection) -------------------- */
+
+/* Below the status header: the selected profile and the buttons. */
+void ui_top_draw(void);
+
+/* X and Y edit the selected profile's host and port; Up and Down select one. */
+void ui_top_update(u32 keys_down);
 
 /*
  * The top screen was drawn from the viewport (row-major, 400 pixels a row):

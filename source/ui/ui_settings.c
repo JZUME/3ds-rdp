@@ -3,7 +3,6 @@
  * with a button that steps it to its next value, saved at once.
  *
  *   CPU        268 MHz      804 MHz + L2 on a New 3DS
- *   Connect    Non-blocking the T02 TCP probe's connect()
  *   Desktop    400x240      for profiles whose size is "default"
  *   Logging    Off          diag.log and rdp-wlog.log on the SD card
  *   Help       Show         version, model, screens and libraries
@@ -22,7 +21,6 @@
 #include "config/profiles.h"
 #include "config/settings.h"
 #include "diag/diag.h"
-#include "diag/net_harness.h"
 #include "graphics/status.h"
 #include "platform/platform.h"
 #include "rdp/rdp.h"
@@ -48,14 +46,13 @@
 
 typedef enum {
 	ROW_CPU,
-	ROW_CONNECT,
 	ROW_DESKTOP,
 	ROW_LOGGING,
 	ROW_HELP,
 	ROW_COUNT,
 } row;
 
-static const char *const s_row_names[ROW_COUNT] = { "CPU", "Connect", "Desktop", "Logging", "Help" };
+static const char *const s_row_names[ROW_COUNT] = { "CPU", "Desktop", "Logging", "Help" };
 
 static app_settings s_settings;
 static bool s_loaded;
@@ -124,8 +121,7 @@ const char *ui_profile_size_name(const profile *p)
 
 void settings_log(void)
 {
-	diag_logf("settings: %s, cpu %s, %s, desktop %s, log %s", s_loaded ? "loaded" : "defaults",
-		platform_cpu_name(), s_settings.blocking ? "blocking" : "nonblocking",
+	diag_logf("settings: %s, cpu %s, desktop %s, log %s", s_loaded ? "loaded" : "defaults", platform_cpu_name(),
 		profile_size_text(s_settings.width, s_settings.height), s_settings.logging ? "on" : "off");
 	if (s_skipped > 0) {
 		diag_logf("settings: %lu invalid lines skipped", (unsigned long)s_skipped);
@@ -138,9 +134,6 @@ static void value_text(row r, char *out, size_t size)
 	case ROW_CPU:
 		snprintf(out, size, "%s", !platform_is_new_3ds() ? "268 MHz (Old 3DS)" :
 			(s_settings.fast_cpu ? "804 MHz + L2" : "268 MHz"));
-		break;
-	case ROW_CONNECT:
-		snprintf(out, size, "%s", s_settings.blocking ? "Blocking" : "Non-blocking");
 		break;
 	case ROW_DESKTOP:
 		snprintf(out, size, "%s", profile_size_text(s_settings.width, s_settings.height));
@@ -236,13 +229,6 @@ static void press(row r)
 		diag_logf("settings: cpu %s", platform_cpu_name());
 		graphics_draw_status();
 		break;
-	case ROW_CONNECT:
-		s_settings.blocking = !s_settings.blocking;
-		diag_logf("settings: connect mode %s", s_settings.blocking ? "blocking" : "nonblocking");
-		if (s_settings.blocking) {
-			note("Blocking: a probe cannot be cancelled");
-		}
-		break;
 	case ROW_DESKTOP:
 		profile_size_step(&s_settings.width, &s_settings.height, 1, false);
 		diag_logf("settings: desktop %s", profile_size_text(s_settings.width, s_settings.height));
@@ -267,8 +253,8 @@ static void press(row r)
 		return;
 	}
 	save();
-	/* The top screen shows the connect mode and the profile's desktop size. */
-	net_harness_draw();
+	/* The top screen shows the profile's desktop size. */
+	ui_top_draw();
 }
 
 void settings_touch(int x, int y, int top)

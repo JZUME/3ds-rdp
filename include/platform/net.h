@@ -35,23 +35,12 @@ void net_exit(void);
 bool net_ready(void);
 
 /*
- * Resolve host, open a TCP connection to host:port within timeout_ms, then
- * shut it down and close it. Each stage is reported through diag. DNS uses
- * the system resolver, which applies its own timeout.
- *
- * blocking uses a plain blocking connect() instead, bounded only by the 3DS
- * stack's own TCP timeout, and wait is not called. It exists to cross-check
- * the non-blocking path.
- */
-bool net_tcp_probe(const char *host, u16 port, u32 timeout_ms, bool blocking, net_wait_fn wait,
-	net_result *out);
-
-/*
- * Same stages as the non-blocking net_tcp_probe(), but keeps the connection:
- * returns the connected socket (left non-blocking), or -1 with out set. The
- * caller closes it. This is the connect the FreeRDP TCPConnect callback is
- * meant to reuse, since the 3DS stack's SO_ERROR and poll() cannot be
- * trusted to report connect completion.
+ * Resolve host and open a TCP connection to host:port within timeout_ms,
+ * each stage reported through diag (DNS uses the system resolver, which
+ * applies its own timeout). Returns the connected socket (left
+ * non-blocking), or -1 with out set. The caller closes it. FreeRDP's
+ * TCPConnect callback uses it, since the 3DS stack's SO_ERROR and poll()
+ * cannot be trusted to report connect completion (T02).
  */
 int net_tcp_connect(const char *host, u16 port, u32 timeout_ms, net_wait_fn wait, net_result *out);
 

@@ -3,7 +3,6 @@
 
 #include "app_version.h"
 #include "diag/diag.h"
-#include "diag/net_harness.h"
 #include "graphics/status.h"
 #include "platform/net.h"
 #include "platform/platform.h"
@@ -35,10 +34,9 @@ int main(int argc, char **argv)
 	}
 	log_binary(argc, argv);
 	net_init();
-	net_harness_init();
 	rdp_trust_init();
 	ui_init();
-	net_harness_draw();
+	ui_top_draw();
 
 	while (platform_running()) {
 		u32 down;
@@ -54,18 +52,18 @@ int main(int argc, char **argv)
 		if (rdp_probe_active()) {
 			if (!rdp_probe_update(down, platform_keys_held(), platform_keys_up())) {
 				graphics_draw_status();
-				net_harness_draw();
+				ui_top_draw();
 			}
 		} else if (down & KEY_SELECT) {
-			rdp_probe_start(ui_profile(), net_harness_timeout_ms());
+			rdp_probe_start(ui_profile(), ui_connect_timeout_ms());
 		} else {
-			net_harness_update(down, platform_keys_held());
+			ui_top_update(down);
 		}
 
 		ui_update(down, platform_keys_held());
 		/* Connect on the Hosts tab (T13). */
 		if (ui_connect_requested() && !rdp_probe_active()) {
-			rdp_probe_start(ui_profile(), net_harness_timeout_ms());
+			rdp_probe_start(ui_profile(), ui_connect_timeout_ms());
 		}
 		diag_pump();
 		platform_end_frame();

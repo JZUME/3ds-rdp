@@ -1,6 +1,8 @@
 # Network and diagnostics harness (T02)
 
-The `.3dsx` contains a TCP probe used to check 3DS networking before FreeRDP is added. Since T13 it probes the host and port of the selected connection profile ([profiles-3ds.md](profiles-3ds.md)). It resolves a configured host, opens a TCP connection, shuts it down and closes it, and logs each stage with timing and memory figures. It does not send any data or implement a protocol.
+> **Removed.** The TCP probe (**A**, **R**, and the blocking mode) is no longer in the app; this page is kept as the record of what it found. Its bounded non-blocking connect stays in `source/platform/net.c` as `net_tcp_connect()`, which the RDP client uses, and `timeout_ms` in `net-test.cfg` is still its timeout. `scripts/tcp-endpoint.py` remains for the WinPR socket tests.
+
+The `.3dsx` contains a TCP probe used to check 3DS networking before FreeRDP is added. It resolves a configured host, opens a TCP connection, shuts it down and closes it, and logs each stage with timing and memory figures. It does not send any data or implement a protocol.
 
 ## Controls
 
@@ -9,17 +11,18 @@ The `.3dsx` contains a TCP probe used to check 3DS networking before FreeRDP is 
 | **A** | Probe once |
 | **R** | Run `attempts` probes back to back, then print a summary |
 | **B** | Cancel the connect in progress (non-blocking mode) and stop the run |
-| **X** | Edit the selected profile's host (software keyboard); with no profile yet, add one |
-| **Y** | Edit the selected profile's port (number pad) |
-| **SELECT** | RDP connection to the selected profile: asks for the password, then connects through FreeRDP with NLA into a session (T05, T06, [nla-3ds.md](nla-3ds.md)) that receives classic graphics (T07, [graphics-3ds.md](graphics-3ds.md)). Only in the build from `scripts/freerdp-3ds-build.sh` |
-| **←** / **→** | Select the previous or next connection profile (T13). The desktop size is now the profile's **Size** |
+| **X** | Edit host (software keyboard) |
+| **Y** | Edit port (number pad) |
+| **L** | Toggle connect mode (non-blocking / blocking) for this session only |
+| **SELECT** | RDP probe to the same host and port: asks for credentials, then connects through FreeRDP with NLA into a session (T05, T06, [nla-3ds.md](nla-3ds.md)) that receives classic graphics (T07, [graphics-3ds.md](graphics-3ds.md)). Only in the build from `scripts/freerdp-3ds-build.sh` |
+| **←** / **→** | Desktop size the RDP probe asks for: 400 × 240, 640 × 480, 800 × 480, 800 × 600, 1024 × 768. Kept until the app exits |
 | **START** | Exit |
 
 The top screen shows the configuration, the last result and run progress. While a non-blocking connect is waiting, its status line counts up to the timeout. If the counter stops moving, a socket call has stalled. The bottom screen shows the log as it is written.
 
 ## Configuration
 
-Settings live in `sdmc:/3ds/3ds-rdp/net-test.cfg`. Since T13 the app only reads it: the host and port are the selected profile's, kept in `profiles.cfg`. The first time the app starts without `profiles.cfg`, a `host` and `port` found here become the first profile. You can create the file on a PC:
+Settings live in `sdmc:/3ds/3ds-rdp/net-test.cfg`. Editing the host or port on the console rewrites the file. You can also create it on a PC:
 
 ```ini
 host=192.168.1.20
@@ -30,8 +33,8 @@ attempts=10
 
 | Key | Default | Range |
 | --- | --- | --- |
-| `host` | empty | host name or IPv4 address; read once, for the first profile |
-| `port` | `3389` | 1–65535; read once, with `host` |
+| `host` | empty (must be set) | host name or IPv4 address |
+| `port` | `3389` | 1–65535 |
 | `timeout_ms` | `5000` | 500–30000, connect stage only |
 | `attempts` | `10` | 1–100, used by **R** |
 
@@ -52,7 +55,7 @@ Each probe reports these stages in order and stops at the first failure. The soc
 
 DNS uses the system resolver, which applies its own timeout; the harness cannot shorten it. Every other stage is bounded in the default non-blocking mode.
 
-Blocking mode (**Connect** on the Settings tab) swaps the bounded connect for a plain blocking `connect()`. It is a cross-check: if blocking connects succeed where non-blocking ones fail, the harness is at fault rather than the network. Blocking mode has no timeout of ours and cannot be cancelled. On a New 3DS, a blocking connect to a filtered port or an unused address was still waiting after 3 minutes. The mode therefore defaults to non-blocking, and the top screen warns while blocking mode is on. It used to be toggled with **L** for one session only; it is now a saved setting, chosen on purpose from the Settings tab. The log is only written to the SD card while **Logging** is on there.
+Blocking mode (**L**) swaps the bounded connect for a plain blocking `connect()`. It is a cross-check: if blocking connects succeed where non-blocking ones fail, the harness is at fault rather than the network. Blocking mode has no timeout of ours and cannot be cancelled. On a New 3DS, a blocking connect to a filtered port or an unused address was still waiting after 3 minutes. The mode therefore always starts as non-blocking and is never saved, and the top screen warns while blocking mode is on.
 
 The non-blocking connect waits in 20 ms `poll` slices for `POLLOUT`. After each slice:
 

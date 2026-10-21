@@ -3,7 +3,6 @@
  *
  *   # 3DS RDP settings.
  *   cpu=268
- *   connect=nonblocking
  *   size=400x240
  *   logging=off
  */
@@ -86,8 +85,6 @@ bool settings_load(app_settings *s, const char *path, size_t *skipped)
 
 		if (strcmp(key, "cpu") == 0) {
 			ok = parse_choice(value, "804", "268", &s->fast_cpu);
-		} else if (strcmp(key, "connect") == 0) {
-			ok = parse_choice(value, "blocking", "nonblocking", &s->blocking);
 		} else if (strcmp(key, "size") == 0) {
 			ok = profile_size_parse(value, false, &s->width, &s->height);
 		} else if (strcmp(key, "logging") == 0) {
@@ -110,9 +107,8 @@ bool settings_load(app_settings *s, const char *path, size_t *skipped)
 bool settings_save(const app_settings *s, const char *path)
 {
 	char text[160];
-	int n = snprintf(text, sizeof(text), "# 3DS RDP settings.\ncpu=%s\nconnect=%s\nsize=%s\nlogging=%s\n",
-		s->fast_cpu ? "804" : "268", s->blocking ? "blocking" : "nonblocking", profile_size_text(s->width, s->height),
-		s->logging ? "on" : "off");
+	int n = snprintf(text, sizeof(text), "# 3DS RDP settings.\ncpu=%s\nsize=%s\nlogging=%s\n",
+		s->fast_cpu ? "804" : "268", profile_size_text(s->width, s->height), s->logging ? "on" : "off");
 
 	if (n < 0 || (size_t)n >= sizeof(text)) {
 		return false;
