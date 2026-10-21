@@ -15,6 +15,8 @@ What the evidence supports today, and nothing more:
 >
 > **Old-class consoles are not supported.** Supporting them is still a goal. Nothing measured on New hardware, including the 268 MHz mode, is a result for Old hardware.
 
+**Old-class hardware is out of scope for T14** (the project owner, 21 October 2026): no Old 3DS, Old 3DS XL or Old 2DS is available to test with. Their rows stay **untested** and Old-class support stays a goal for a later task, not a release promise. The 268 MHz row is the closest estimate available meanwhile.
+
 Windows Home editions cannot host Remote Desktop and are out of scope ([technical basis](technical-basis.md#feasibility-evidence-and-limits)). GNOME Remote Desktop has reached the NLA request ([T05](freerdp-3ds.md#hardware-results)) but not a session; it is not a Windows host and not part of the statement.
 
 Update this statement whenever a matrix row changes. A host or device is added to **Tested** only after a logged run of the whole [procedure](#procedure).
