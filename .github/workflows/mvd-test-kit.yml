@@ -1,0 +1,92 @@
+name: MVD test kit
+
+# The T16 MVD test kit: mvd-test.3dsx and AVC420 streams captured from
+# FreeRDP's shadow server, laid out like the SD card. See docs/avc420-3ds.md.
+
+on:
+  push:
+    paths:
+      - cmake/freerdp-minimal.cmake
+      - cmake/freerdp-avc420-capture.cmake
+      - scripts/avc420-*
+      - scripts/mvd-test-kit.sh
+      - scripts/freerdp-pins.sh
+      - tests/avc420-host/**
+      - tests/mvd-3ds/**
+      - source/platform/**
+      - source/diag/**
+      - .github/workflows/mvd-test-kit.yml
+  pull_request:
+    paths:
+      - cmake/freerdp-minimal.cmake
+      - cmake/freerdp-avc420-capture.cmake
+      - scripts/avc420-*
+      - scripts/mvd-test-kit.sh
+      - scripts/freerdp-pins.sh
+      - tests/avc420-host/**
+      - tests/mvd-3ds/**
+      - source/platform/**
+      - source/diag/**
+      - .github/workflows/mvd-test-kit.yml
+  workflow_dispatch:
+
+jobs:
+  mvd-test:
+    runs-on: ubuntu-latest
+    container: devkitpro/devkitarm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build mvd-test.3dsx
+        run: make -C tests/mvd-3ds
+
+      - name: Keep it for the kit
+        uses: actions/upload-artifact@v4
+        with:
+          name: mvd-test-3dsx
+          path: tests/mvd-3ds/mvd-test.3dsx
+          retention-days: 1
+
+  kit:
+    needs: mvd-test
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install the build tools, FFmpeg, X11 and Xvfb
+        run: >
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends
+          cmake ninja-build build-essential pkg-config libssl-dev
+          libavcodec-dev libavutil-dev libswscale-dev libswresample-dev
+          libx11-dev libxext-dev libxfixes-dev libxdamage-dev libxtst-dev libxrandr-dev
+          libxinerama-dev libxkbfile-dev libxcursor-dev libxi-dev libxv-dev libxrender-dev
+          xvfb xterm fonts-dejavu-core openssl
+
+      - name: Build FreeRDP with the graphics pipeline and the capture client
+        run: ./scripts/avc420-capture-build.sh
+
+      - name: Get mvd-test.3dsx
+        uses: actions/download-artifact@v4
+        with:
+          name: mvd-test-3dsx
+          path: tests/mvd-3ds
+
+      - name: Capture the streams and assemble the kit
+        run: ./scripts/mvd-test-kit.sh
+
+      - name: Upload the kit
+        uses: actions/upload-artifact@v4
+        with:
+          name: mvd-test-kit
+          path: .freerdp/avc420/kit/
+
+      - name: Upload the logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mvd-test-kit-logs
+          path: |
+            .freerdp/build/*.log
+            .freerdp/avc420/loopback-*/logs/

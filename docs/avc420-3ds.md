@@ -80,7 +80,7 @@ Linux, 21 October 2026: Intel Xeon at 2.1 GHz (4 vCPUs), FFmpeg 6.1.1, FreeRDP 3
 
 ### Windows streams
 
-**Not captured yet.** The [procedure](#hardware-test-procedure) records these with `avc420-capture` against the Windows 11 host from T05–T14.
+**Not captured yet**, and only needed if MVD passes [stage 1](#hardware-test-procedure).
 
 | | 400 × 240 | 800 × 480 | 1200 × 720 |
 | --- | --- | --- | --- |
@@ -109,7 +109,7 @@ Linux, 21 October 2026: Intel Xeon at 2.1 GHz (4 vCPUs), FFmpeg 6.1.1, FreeRDP 3
 | PSNR against the reference (worst); MVD's conversion and channel order | | | |
 | PSNR against FreeRDP's BT.709 full-range colours (worst) | | | |
 
-The loopback streams can go through the same run first: they show whether MVD takes High profile, CABAC and several slices at all, before a Windows stream is available.
+Stage 1 of the [procedure](#hardware-test-procedure) fills this table from the loopback streams.
 
 ### Self-test (tools only)
 
@@ -137,30 +137,18 @@ If they hold, the integration is a separate task: the `rdpgfx` channel in the 3D
 
 ## Hardware test procedure
 
-You need a Linux PC on the same network as the Windows host, the New 3DS, and its SD card.
+In two stages, so the Windows question is only asked if MVD passes the first:
 
-1. **Build the tools on the PC:** `./scripts/avc420-capture-build.sh` (needs the FFmpeg and X11 development headers listed in the script) and `make -C tests/avc420-host`. Optionally run `./scripts/avc420-loopback.sh` (Xvfb and xterm) to check them.
-2. **On the Windows host,** note the edition and build, and the two group policies under *Computer Configuration → Administrative Templates → Windows Components → Remote Desktop Services → Remote Desktop Session Host → Remote Session Environment*: *Prioritize H.264/AVC 444 graphics mode for Remote Desktop Connections* and *Configure H.264/AVC hardware encoding for Remote Desktop Connections*. Leave them as they are for the first capture.
-3. **Capture each size** (the password is asked for on the terminal; nothing is written but the graphics):
+1. **MVD on RDP streams from FreeRDP's encoder** (below). No Windows host and no PC tools are needed on the tester's side. These streams use High profile, CABAC and three or four slices per picture, which a fixed-function decoder may refuse. If MVD fails here (refused NAL units, wrong or late pictures, colours that cannot be fixed), the spike ends without a Windows run.
+2. **Only if stage 1 passes: Windows' own stream.** The 3DS already connects and signs in to the Windows host, so the MVD test itself would connect, offer AVC420, and decode the updates on MVD as they arrive, saving them to the SD card. That needs FreeRDP's graphics-pipeline channel (`rdpgfx`, through `drdynvc`) in a 3DS build, which is also the first step any integration would take. The Linux capture client (`avc420-capture`) does the same job from a Linux PC.
 
-   ```sh
-   AVC420_CAPTURE_DIR=win-800x480 AVC420_CAPTURE_SECONDS=60 \
-     tests/avc420-host/avc420-capture /v:HOST /u:USER /cert:tofu \
-     /gfx:AVC420 /size:800x480 /bpp:32
-   ```
+### Stage 1
 
-   During the 60 s: 10 s idle, open Notepad and type a line, scroll a long web page or document, drag a window slowly and then fast, and play 10 s of a video. Repeat for `400x240` and `1200x720`. If time allows, repeat 800 × 480 with *Prioritize H.264/AVC 444 graphics mode* enabled (it can change what Windows sends to an AVC420-only client).
-4. **Extract and decode on the PC:**
-
-   ```sh
-   scripts/avc420-extract.py --out streams --name win800 win-800x480 | tee streams/win800.txt
-   tests/avc420-host/avc420-ref streams/win800-0
-   ```
-
-   The report fills the [Windows table](#windows-streams). Keep streams under about 30 MB each: `mvd-test` loads a whole stream into the heap.
-5. **On the 3DS:** copy `streams/*.h264` and `streams/*.idx` (and the loopback ones from `.freerdp/avc420/loopback-*/`, if wanted) to `sdmc:/3ds/3ds-rdp/avc420/`, and `mvd-test.3dsx` (from `make -C tests/mvd-3ds`, or the CI artifact `mvd-test`) to `sdmc:/3ds/`. Start it from the Homebrew Launcher, press **A**, and wait for `mvd: done` (**START** stops a stream early). The top screen shows every 30th picture.
-6. **Back on the PC:** copy `sdmc:/3ds/3ds-rdp/mvd-test.log` and `sdmc:/3ds/3ds-rdp/avc420/*.mvd*` into `streams/`, then `scripts/avc420-compare.py streams/win800-0` for each stream. Fill the [MVD table](#mvd-on-a-new-3ds) from the log (`mvd … init`, the two summary lines per run) and the comparison.
-7. **Decide** against the [conditions](#conditions-to-revisit) and record the result here.
+1. **Get the kit:** the `mvd-test-kit` artifact of the [MVD test kit workflow](../.github/workflows/mvd-test-kit.yml) on the pull request (or `./scripts/avc420-capture-build.sh` and `./scripts/mvd-test-kit.sh` on Linux). It holds `3ds/mvd-test.3dsx`, `3ds/3ds-rdp/avc420/loopback-<size>.h264` and `.idx` at 400 × 240, 800 × 480 and 1200 × 720, the stream reports, and a README.
+2. **Copy** the kit's `3ds` folder onto the root of the New 3DS's SD card, merging it with the `3ds` folder there.
+3. **Run** *3DS RDP MVD test* from the Homebrew Launcher and press **A**. Every stream runs at 268 MHz, then at 804 MHz + L2; the top screen shows every 30th picture (a terminal with scrolling text). Wait for `mvd: done` on the lower screen; **START** stops a stream that hangs.
+4. **Send back** `sdmc:/3ds/3ds-rdp/mvd-test.log` and the whole `sdmc:/3ds/3ds-rdp/avc420/` folder (it now holds `.mvd.txt`, `.mvd-268.txt` and `.mvd.rgb565` beside each stream), and what the top screen showed.
+5. **Analysis** (Linux): `tests/avc420-host/avc420-ref avc420/loopback-800x480` and `scripts/avc420-compare.py avc420/loopback-800x480` for each size; fill the [MVD table](#mvd-on-a-new-3ds) from the log (`mvd … init`, the two summary lines per run) and the comparison, and decide whether stage 2 is worth doing against the [conditions](#conditions-to-revisit).
 
 ## Files
 
@@ -169,6 +157,7 @@ You need a Linux PC on the same network as the Windows host, the New 3DS, and it
 | `cmake/freerdp-avc420-capture.cmake` | Linux FreeRDP profile for the capture: graphics pipeline, H.264 through FFmpeg, shadow server |
 | `scripts/avc420-capture-build.sh` | Builds it and the capture client |
 | `scripts/avc420-loopback.sh` | Loopback capture from the shadow server |
+| `scripts/mvd-test-kit.sh`, `.github/workflows/mvd-test-kit.yml`, `tests/mvd-3ds/README-kit.txt` | The MVD test kit: `mvd-test.3dsx` and the loopback streams at three sizes, laid out like the SD card |
 | `scripts/avc420-extract.py` | Capture → `.h264` + `.idx`, and the stream report |
 | `scripts/avc420-compare.py` | MVD pictures against the reference |
 | `tests/avc420-host/` | `avc420-capture`, `avc420-ref` and the self-test |
