@@ -23,12 +23,12 @@
 #include "config/config_file.h"
 #include "config/profiles.h"
 #include "diag/diag.h"
-#include "diag/net_harness.h"
 #include "rdp/rdp.h"
 #include "rdp/trust.h"
 #include "ui/ui.h"
 #include "ui_draw.h"
 #include "ui_hosts.h"
+#include "ui_top.h"
 
 #define ROW_H 18
 #define LIST_Y 2   /* below the tab bar */
@@ -98,7 +98,7 @@ static void save(void)
 	}
 	/* The top screen shows the selected profile too. */
 	if (!rdp_probe_active()) {
-		net_harness_draw();
+		ui_top_draw();
 	}
 	changed();
 }
@@ -117,7 +117,7 @@ void hosts_init(void)
 	}
 
 	/* Before T13 the T02 harness kept one host and port in net-test.cfg. */
-	net_harness_legacy_target(&legacy_host, &legacy_port);
+	top_legacy_target(&legacy_host, &legacy_port);
 	if (legacy_host[0] != '\0') {
 		profile p;
 
@@ -125,7 +125,7 @@ void hosts_init(void)
 		snprintf(p.host, sizeof(p.host), "%s", legacy_host);
 		p.port = legacy_port;
 		if (profile_list_add(&s_list, &p)) {
-			diag_logf("hosts: first profile from %s", NET_HARNESS_CONFIG_PATH);
+			diag_logf("hosts: first profile from %s", TOP_CONFIG_PATH);
 			save();
 		}
 	}
@@ -369,7 +369,7 @@ void hosts_draw(u16 *fb, int top)
 		}
 		snprintf(text, sizeof(text), "%s%s%s:%u", p->user, p->user[0] ? " @ " : "", p->host, p->port);
 		ui_text(fb, 4, y + 1, UI_W - 4, text, active ? COLOR_DIM : COLOR_TEXT);
-		snprintf(text, sizeof(text), "%s  %s", profile_size_name(p), p->user[0] ? "" : "user asked");
+		snprintf(text, sizeof(text), "%s  %s", ui_profile_size_name(p), p->user[0] ? "" : "user asked");
 		ui_text(fb, 12, y + 10, UI_W - 4, text, COLOR_DIM);
 		if (kind != RDP_TRUST_NONE) {
 			const char *what = kind == RDP_TRUST_SAVED ? "cert saved" : "cert this run";

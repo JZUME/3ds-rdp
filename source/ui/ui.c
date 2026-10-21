@@ -1,11 +1,13 @@
 /*
  * The lower screen (T12, T11, T13): a tab bar along the top, then the Keys
  * tab (ui_keyboard.c), the Pad and Touch tabs (ui_pointer.c), the Logs tab
- * (the session panel and the diag log, printed by the platform consoles)
- * or the Hosts tab (ui_hosts.c, the connection profiles, shown at start).
+ * (the session panel and the diag log, printed by the platform consoles),
+ * the Hosts tab (ui_hosts.c, the connection profiles, shown at start) or
+ * the Settings tab (ui_settings.c).
  *
- * The tabs depend on the mode: choosing a host shows Hosts and Logs, a
- * connection (from its start until it is closed) Keys, Pad, Touch and Logs.
+ * The tabs depend on the mode: choosing a host shows Hosts, Settings and
+ * Logs, a connection (from its start until it is closed) Keys, Pad, Touch
+ * and Logs.
  * Each change of mode goes back to the mode's first tab.
  *
  * The tab bar takes the console rows above the panel (PLATFORM_TAB_ROWS),
@@ -23,10 +25,14 @@
 #include "ui_hosts.h"
 #include "ui_keyboard.h"
 #include "ui_pointer.h"
+#include "ui_settings.h"
+#include "ui_top.h"
 
 #define TAB_H (PLATFORM_TAB_ROWS * UI_CHAR_H)
-/* Four tabs leave room for "no desktop" or the modifiers' initials beside them. */
+/* Four session tabs leave room for "no desktop" or the modifiers' initials beside them. */
 #define TAB_W 47
+/* Choosing a host shows nothing beside the tabs: room for "Settings". */
+#define HOST_TAB_W 72
 
 #define COLOR_BAR UI_RGB(0, 0, 0)
 #define COLOR_TAB UI_RGB(40, 40, 40)
@@ -44,13 +50,14 @@ typedef enum {
 	TAB_TOUCH,
 	TAB_LOGS,
 	TAB_HOSTS,
+	TAB_SETTINGS,
 	TAB_COUNT,
 } tab;
 
-static const char *const s_tab_names[TAB_COUNT] = { "Keys", "Pad", "Touch", "Logs", "Hosts" };
+static const char *const s_tab_names[TAB_COUNT] = { "Keys", "Pad", "Touch", "Logs", "Hosts", "Settings" };
 
 /* The tab bar of each mode, left to right; the first is shown when the mode starts. */
-static const tab s_host_tabs[] = { TAB_HOSTS, TAB_LOGS };
+static const tab s_host_tabs[] = { TAB_HOSTS, TAB_SETTINGS, TAB_LOGS };
 static const tab s_session_tabs[] = { TAB_KEYBOARD, TAB_TRACKPAD, TAB_TOUCH, TAB_LOGS };
 
 #define SESSION_TABS (int)(sizeof(s_session_tabs) / sizeof(s_session_tabs[0]))
@@ -62,6 +69,7 @@ static tab s_tab;
 static u32 s_drawn_keyboard;
 static u32 s_drawn_pointer;
 static u32 s_drawn_hosts;
+static u32 s_drawn_settings;
 
 static bool pointer_tab(tab t)
 {
@@ -79,6 +87,11 @@ static const tab *mode_tabs(int *count)
 	return s_session ? s_session_tabs : s_host_tabs;
 }
 
+static int tab_width(void)
+{
+	return s_session ? TAB_W : HOST_TAB_W;
+}
+
 static void draw_bar(u16 *fb)
 {
 	keyboard_modifier mods[4];
@@ -87,19 +100,20 @@ static void draw_bar(u16 *fb)
 	const tab *tabs = mode_tabs(&tab_count);
 	int x = UI_W - 4;
 	int width = 0;
+	int tab_w = tab_width();
 	bool initials;
 
 	ui_fill(fb, 0, 0, UI_W, TAB_H, COLOR_BAR);
 	for (int i = 0; i < tab_count; i++) {
 		tab t = tabs[i];
 		bool on = t == s_tab;
-		int x0 = i * TAB_W;
+		int x0 = i * tab_w;
 
-		ui_fill(fb, x0 + 1, 2, x0 + TAB_W - 1, TAB_H, on ? COLOR_TAB_ON : COLOR_TAB);
+		ui_fill(fb, x0 + 1, 2, x0 + tab_w - 1, TAB_H, on ? COLOR_TAB_ON : COLOR_TAB);
 		if (on) {
-			ui_fill(fb, x0 + 1, 2, x0 + TAB_W - 1, 4, COLOR_LINE);
+			ui_fill(fb, x0 + 1, 2, x0 + tab_w - 1, 4, COLOR_LINE);
 		}
-		ui_text_centred(fb, x0 + 1, 4, x0 + TAB_W - 1, TAB_H, s_tab_names[t],
+		ui_text_centred(fb, x0 + 1, 4, x0 + tab_w - 1, TAB_H, s_tab_names[t],
 			on ? COLOR_TAB_TEXT_ON : COLOR_TAB_TEXT);
 	}
 
@@ -116,7 +130,7 @@ static void draw_bar(u16 *fb)
 	for (int i = 0; i < count; i++) {
 		width += ui_text_width(mods[i].name) + (i > 0 ? UI_CHAR_W : 0);
 	}
-	initials = width > x - tab_count * TAB_W - UI_CHAR_W;
+	initials = width > x - tab_count * tab_w - UI_CHAR_W;
 	for (int i = count - 1; i >= 0; i--) {
 		char initial[2] = { mods[i].name[0], '\0' };
 		const char *name = initials ? initial : mods[i].name;
@@ -141,10 +155,13 @@ void ui_redraw(void)
 		pointer_draw(fb, TAB_H, pointer_tab_mode(s_tab));
 	} else if (s_tab == TAB_HOSTS) {
 		hosts_draw(fb, TAB_H);
+	} else if (s_tab == TAB_SETTINGS) {
+		settings_draw(fb, TAB_H);
 	}
 	s_drawn_keyboard = keyboard_generation();
 	s_drawn_pointer = pointer_generation();
 	s_drawn_hosts = hosts_generation();
+	s_drawn_settings = settings_generation();
 }
 
 static void select_tab(tab next)
@@ -157,6 +174,8 @@ static void select_tab(tab next)
 		keyboard_cancel();
 	} else if (pointer_tab(s_tab)) {
 		pointer_cancel();
+	} else if (s_tab == TAB_SETTINGS) {
+		settings_leave();
 	}
 	s_tab = next;
 	platform_bottom_console_hidden(next != TAB_LOGS);
@@ -167,7 +186,9 @@ static void select_tab(tab next)
 void ui_init(void)
 {
 	/* The profiles are needed even without the screen: SELECT connects to the selected one. */
+	top_init();
 	hosts_init();
+	settings_log();
 	if (platform_bottom_framebuffer() == NULL) {
 		diag_logf("ui: bottom framebuffer not 320x240 RGB565: no keyboard");
 		return;
@@ -205,8 +226,8 @@ void ui_update(u32 down, u32 held)
 	if (down & KEY_TOUCH) {
 		hidTouchRead(&touch);
 		if (touch.py < TAB_H) {
-			if (touch.px < tab_count * TAB_W) {
-				select_tab(tabs[touch.px / TAB_W]);
+			if (touch.px < tab_count * tab_width()) {
+				select_tab(tabs[touch.px / tab_width()]);
 			}
 		} else if (s_tab == TAB_KEYBOARD) {
 			keyboard_touch_start(touch.px, touch.py, TAB_H, now);
@@ -214,6 +235,8 @@ void ui_update(u32 down, u32 held)
 			pointer_touch_start(pointer_tab_mode(s_tab), touch.px, touch.py, TAB_H, now);
 		} else if (s_tab == TAB_HOSTS) {
 			hosts_touch(touch.px, touch.py, TAB_H);
+		} else if (s_tab == TAB_SETTINGS) {
+			settings_touch(touch.px, touch.py, TAB_H);
 		}
 	} else if (held & KEY_TOUCH) {
 		hidTouchRead(&touch);
@@ -226,7 +249,8 @@ void ui_update(u32 down, u32 held)
 	}
 
 	if (keyboard_generation() != s_drawn_keyboard || pointer_generation() != s_drawn_pointer ||
-		(s_tab == TAB_HOSTS && hosts_generation() != s_drawn_hosts)) {
+		(s_tab == TAB_HOSTS && hosts_generation() != s_drawn_hosts) ||
+		(s_tab == TAB_SETTINGS && settings_generation() != s_drawn_settings)) {
 		ui_redraw();
 	}
 }

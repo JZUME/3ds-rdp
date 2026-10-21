@@ -38,7 +38,8 @@ bool platform_init(void)
 	printf("\x1b[%d;1H%s", PLATFORM_PANEL_ROWS + 1, "----------------------------------------");
 	consoleSelect(&s_bottom);
 
-	platform_set_fast_cpu(true);
+	/* The Settings tab picks the CPU speed (268 MHz unless it is changed). */
+	platform_set_fast_cpu(false);
 	s_ready = true;
 	return true;
 }

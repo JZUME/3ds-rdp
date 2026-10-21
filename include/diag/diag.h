@@ -5,8 +5,9 @@
 #include <stdbool.h>
 
 /*
- * Stage-based diagnostics. Lines go to the bottom screen and are appended to
- * DIAG_LOG_PATH so they can be read off the SD card after a test.
+ * Stage-based diagnostics. Lines go to the bottom screen and, while file
+ * logging is on (the Settings tab), are appended to DIAG_LOG_PATH so they
+ * can be read off the SD card after a test.
  *
  * Safe to call from any thread. Lines from threads other than the main one
  * are written to the file at once but reach the screen only when the main
@@ -29,8 +30,18 @@ typedef struct {
 	u32 linear_free; /* bytes free in the linear (GPU/DMA) heap */
 } diag_mem;
 
+/* False if the log file should be written and could not be opened. */
 bool diag_init(void);
 void diag_exit(void);
+
+/*
+ * Write lines to DIAG_LOG_PATH as well as the screen (on unless turned off).
+ * Before diag_init() it only decides whether diag_init() opens the file;
+ * after, it opens or closes it. False if the file could not be opened.
+ */
+bool diag_set_file_logging(bool on);
+/* The log file is open. */
+bool diag_file_logging(void);
 
 u64 diag_now_ms(void);
 /* Microseconds from the same system tick, for profiling (T08). */

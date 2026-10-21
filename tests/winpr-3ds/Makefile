@@ -57,8 +57,7 @@ export VPATH	:=	$(foreach dir,$(SOURCES),$(CURDIR)/$(dir))
 
 export DEPSDIR	:=	$(CURDIR)/$(BUILD)
 
-# The T02 harness UI is not part of this binary.
-CFILES		:=	$(filter-out net_harness.c,$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.c))))
+CFILES		:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.c)))
 
 export LD	:=	$(CC)
 
