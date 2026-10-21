@@ -9,6 +9,7 @@
 # Same requirements and environment as winpr-3ds-build.sh:
 #   FREERDP_WORK_DIR  where sources and builds go (default: .freerdp/)
 #   JOBS              parallel build jobs (default: nproc)
+#   BUILD_CIA=1       also make 3ds-rdp.cia (needs scripts/cia-tools.sh first)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -80,7 +81,9 @@ run_logged "${OUT}/build/freerdp-install.log" cmake --install "${FREERDP_BUILD}"
 # The objects differ from a plain `make` (stub backend), so always start clean.
 log "linking 3ds-rdp.3dsx with the FreeRDP backend"
 make -C "${ROOT}" clean >/dev/null
-run_logged "${OUT}/build/app.log" make -C "${ROOT}" -j"${JOBS}" \
+app_targets=(all)
+[[ "${BUILD_CIA:-}" == 1 ]] && app_targets=(cia)
+run_logged "${OUT}/build/app.log" make -C "${ROOT}" -j"${JOBS}" "${app_targets[@]}" \
 	FREERDP_PREFIX="${FREERDP_PREFIX}" WINPR_PREFIX="${WINPR_PREFIX}" \
 	OPENSSL_PREFIX="${OPENSSL_PREFIX}" COMPAT_INCLUDE="${COMPAT_INCLUDE}"
 
@@ -111,6 +114,9 @@ ls -l "${FREERDP_PREFIX}"/lib/libfreerdp3.a "${FREERDP_PREFIX}"/lib/libfreerdp-c
 	awk '{print "  " $5 "  " $NF}'
 echo
 echo "app binary: ${ROOT}/3ds-rdp.3dsx ($(stat -c %s "${ROOT}/3ds-rdp.3dsx") bytes)"
+if [[ "${BUILD_CIA:-}" == 1 ]]; then
+	echo "app CIA: ${ROOT}/3ds-rdp.cia ($(stat -c %s "${ROOT}/3ds-rdp.cia") bytes)"
+fi
 arm-none-eabi-size "${ELF}"
 echo
 echo "retained bytes by upstream directory (--gc-sections):"
