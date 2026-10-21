@@ -50,10 +50,22 @@ rdp3ds_set(WITH_PROXY_MODULES OFF)
 rdp3ds_set(WITH_PLATFORM_SERVER OFF)
 
 # --- Virtual channels -------------------------------------------------------
-# No static or dynamic channels for the first session. Clipboard (T15) and
-# anything else gets switched back on individually later.
-rdp3ds_set(WITH_CHANNELS OFF)
-rdp3ds_set(WITH_CLIENT_CHANNELS OFF)
+# Only the graphics pipeline (T18): the drdynvc static channel and the
+# rdpgfx dynamic channel it carries, client side, built into
+# libfreerdp-client. Classic sessions load neither. Every other channel is
+# off by name; clipboard (T15) and anything else gets switched back on
+# individually later.
+rdp3ds_set(WITH_CHANNELS ON)
+rdp3ds_set(WITH_CLIENT_CHANNELS ON)
+rdp3ds_set(CHANNEL_DRDYNVC ON)
+rdp3ds_set(CHANNEL_DRDYNVC_CLIENT ON)
+rdp3ds_set(CHANNEL_RDPGFX ON)
+rdp3ds_set(CHANNEL_RDPGFX_CLIENT ON)
+foreach(channel AINPUT AUDIN CLIPRDR DISP DRIVE ECHO ENCOMSP GEOMETRY GFXREDIR LOCATION PARALLEL PRINTER RAIL
+	RDP2TCP RDPDR RDPEAR RDPECAM RDPEI RDPEMSC RDPEWA RDPSND REMDESK SERIAL SMARTCARD SSHAGENT TELEMETRY TSMF
+	URBDRC VIDEO)
+	rdp3ds_set(CHANNEL_${channel} OFF)
+endforeach()
 
 # --- Crypto / TLS -----------------------------------------------------------
 # libfreerdp's TLS, X.509 and NLA code is written against OpenSSL; mbedTLS
@@ -83,8 +95,11 @@ rdp3ds_set(WITH_SSO_MIB OFF)
 rdp3ds_set(WITH_NATIVE_SSPI OFF)
 
 # --- Graphics / codecs ------------------------------------------------------
-# Classic bitmap updates and orders only. No H.264, AV1, JPEG or scaling
-# libraries. The ARM11 has no NEON, so SIMD paths are disabled outright.
+# Classic bitmap updates and orders, and for the graphics pipeline (T18)
+# FreeRDP's own RemoteFX progressive, planar, ClearCodec and uncompressed
+# decoders, which are always built. No H.264 (AVC420 is deferred by T16, so
+# the pipeline advertises AVC disabled), AV1, JPEG or scaling libraries. The
+# ARM11 has no NEON, so SIMD paths are disabled outright.
 rdp3ds_set(WITH_FFMPEG OFF)
 rdp3ds_set(WITH_DSP_FFMPEG OFF)
 rdp3ds_set(WITH_VIDEO_FFMPEG OFF)

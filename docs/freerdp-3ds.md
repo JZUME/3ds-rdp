@@ -69,7 +69,7 @@ Compared with the x86-64 reference (1,165,727 bytes of FreeRDP + WinPR), the ARM
 
 ## Port changes for FreeRDP
 
-FreeRDP needed two source patches (a third, 0003, came with T08) and a few more C library pieces in the WinPR 3DS module. Every other file builds unchanged; the remaining compiler warnings are upstream deprecation notices.
+FreeRDP needed two source patches (0003 came with T08, 0004 with T18) and a few more C library pieces in the WinPR 3DS module. Every other file builds unchanged; the remaining compiler warnings are upstream deprecation notices.
 
 ### Upstream deviations
 
@@ -78,6 +78,7 @@ FreeRDP needed two source patches (a third, 0003, came with T08) and a few more 
 | 0001 | `libfreerdp/crypto/x509_utils.c` | `fp_len` is `unsigned int`, not `UINT32` | `X509_digest()` takes `unsigned int*`. On 32-bit ARM `UINT32` is `unsigned long`, and GCC 14+ makes the mismatch an error. | Upstreamable (bug on 32-bit) |
 | 0002 | `libfreerdp/utils/http.c` | Under `OPENSSL_NO_SOCK`, `freerdp_http_request()` fails with a log line instead of using `BIO_s_connect()` | A `no-sock` OpenSSL has no connect BIO, so the file does not compile with GCC 14+. The desktop reference build has the same latent problem and only links because `--gc-sections` drops the function. Only Azure AD uses it. | Upstreamable |
 | 0003 (T08) | `libfreerdp/common/settings.c` | Without the graphics pipeline, `freerdp_settings_get_codecs_flags()` leaves out the pipeline codecs (ClearCodec, progressive, alpha, AVC), and planar while the colour depth is below 32 bpp | They are set up before connecting and sized for the desktop: 12.5 MB at 800 × 480, of which a classic 16 bpp session uses none. The client adds planar if a host chooses 32 bpp ([desktop-3ds.md](desktop-3ds.md#decoders-and-memory)) | Upstreamable in spirit (the function has a TODO for it) |
+| 0004 (T18) | `libfreerdp/core/connection.c` | A Deactivate All before the first Demand Active sets the last error to `ERRINFO_SERVER_DENIED_CONNECTION` and logs that the server refused the client's capabilities; FreeRDP still ends the connection as before | GNOME Remote Desktop answers a client without the graphics pipeline that way. Upstream reports only `ERRCONNECT_CONNECT_TRANSPORT_FAILED`, which also starts a pointless second attempt; the client could not tell the refusal from a dropped connection ([pipeline-3ds.md](pipeline-3ds.md#how-a-connection-goes-now)) | Upstreamable (a clearer error) |
 
 ### C library additions (`ports/winpr/n3ds/`)
 

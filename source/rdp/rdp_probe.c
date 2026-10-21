@@ -12,6 +12,12 @@
  * figures goes to diag; the password never does. Once the connection has
  * ended, the screen says why in plain words (T13); A connects to the same
  * profile again and B closes.
+ *
+ * T18: on a New 3DS a host that refuses classic graphics is connected to
+ * with the graphics pipeline, and the probe turns on 804 MHz and the L2
+ * cache for that session, whatever the Settings tab says; the setting is
+ * back when the probe closes. Anywhere else such a host ends the connection
+ * with "Host needs a New 3DS".
  */
 #include <stdarg.h>
 #include <stdio.h>
@@ -50,6 +56,8 @@ static u8 s_wifi_start;
 static u8 s_wifi_min;
 /* Pre-fills the next prompt. Kept in memory only, never saved. */
 static char s_last_user[RDP_USER_MAX];
+/* 804 MHz and the L2 cache were turned on for a graphics pipeline session (T18). */
+static bool s_cpu_raised;
 
 bool rdp_probe_available(void)
 {
@@ -219,8 +227,8 @@ static void draw_outcome(const rdp_status *st)
 		row(y++, "cert   %s", st->cert_result[0] ? st->cert_result : "-");
 		row(y++, "sec    %s", st->security[0] ? st->security : "-");
 		if (gfx->width != 0) {
-			row(y++, "gfx    %ux%u %ubpp, upd %lu", gfx->width, gfx->height, gfx->color_depth,
-				(unsigned long)gfx->frames);
+			row(y++, "gfx    %ux%u %ubpp %s, upd %lu", gfx->width, gfx->height, gfx->color_depth,
+				gfx->pipeline ? "pipeline" : "classic", (unsigned long)gfx->frames);
 		} else {
 			row(y++, "state  %s", st->state[0] ? st->state : "-");
 		}
@@ -270,7 +278,10 @@ static void draw_stages(const rdp_status *st)
 	/* Once the host has sent its Demand Active, the negotiated graphics replace the state. */
 	if (gfx->width != 0) {
 		row(y++, "gfx    %ux%u %ubpp %s, asked %ux%u", gfx->width, gfx->height, gfx->color_depth,
-			gfx->classic ? "classic" : "NOT classic", s_target.width, s_target.height);
+			gfx->classic ? "classic" : (gfx->pipeline ? "pipeline" : "NOT classic"), s_target.width,
+			s_target.height);
+	} else if (st->pipeline_retry) {
+		row(y++, "state  classic refused: pipeline, %s", st->state[0] ? st->state : "-");
 	} else {
 		row(y++, "state  %s", st->state[0] ? st->state : "-");
 	}
@@ -293,9 +304,20 @@ static void draw_stages(const rdp_status *st)
 	if (gfx->width != 0) {
 		u32 errors = gfx->rects_clipped + gfx->surface_bits + gfx->pointer_errors;
 
-		row(y++, "upd    %lu, bmp %lu, ord %lu, ptr %lu%s", (unsigned long)gfx->frames,
-			(unsigned long)gfx->bitmap_updates, (unsigned long)gfx->orders, (unsigned long)gfx->pointer_shapes,
-			errors ? " ERR" : "");
+		if (gfx->pipeline) {
+			const rdp_pipeline *p = &gfx->gfx;
+
+			for (int c = 0; c < RDP_CODEC_COUNT; c++) {
+				errors += p->codec[c].errors;
+			}
+			row(y++, "upd    %lu, frames %lu, rfx-p %lu, ptr %lu%s", (unsigned long)gfx->frames,
+				(unsigned long)p->frames, (unsigned long)p->codec[RDP_CODEC_PROGRESSIVE].commands,
+				(unsigned long)gfx->pointer_shapes, errors ? " ERR" : "");
+		} else {
+			row(y++, "upd    %lu, bmp %lu, ord %lu, ptr %lu%s", (unsigned long)gfx->frames,
+				(unsigned long)gfx->bitmap_updates, (unsigned long)gfx->orders,
+				(unsigned long)gfx->pointer_shapes, errors ? " ERR" : "");
+		}
 	}
 	clear_rows(y, ROW_LAST - 1);
 	if (!gfx->active) {
@@ -334,6 +356,37 @@ static void sample_heap(void)
 	}
 }
 
+/*
+ * The graphics pipeline's cells of the T14 matrix (T18): the codec that
+ * carried most commands, its decode time per command, the frame time (its
+ * commands decoded and copied to the screen), and the memory.
+ */
+static void report_pipeline(const rdp_status *st)
+{
+	const rdp_pipeline *p = &st->graphics.gfx;
+	rdp_codec most = RDP_CODEC_PROGRESSIVE;
+	const rdp_codec_stats *c;
+	u32 errors = 0;
+
+	for (int i = 0; i < RDP_CODEC_COUNT; i++) {
+		if (p->codec[i].commands > p->codec[most].commands) {
+			most = (rdp_codec)i;
+		}
+		errors += p->codec[i].errors;
+	}
+	c = &p->codec[most];
+	diag_logf("rdp matrix: pipeline%s, %s %lu cmd, decode mean %lu us max %lu us; frame mean %lu us max %lu us; "
+		  "%lu not decoded",
+		st->pipeline_retry ? " after classic was refused" : "", rdp_codec_name(most), (unsigned long)c->commands,
+		(unsigned long)(c->commands ? c->decode.total_us / c->commands : 0), (unsigned long)c->decode.max_us,
+		(unsigned long)(p->frames ? p->frame.total_us / p->frames : 0), (unsigned long)p->frame.max_us,
+		(unsigned long)errors);
+	diag_logf("rdp matrix: pipeline heap peak %luK (at open %luK), decoders %luK, %s kept %luK, surfaces peak %luK",
+		(unsigned long)(p->heap_peak / 1024), (unsigned long)(p->heap_open / 1024),
+		(unsigned long)(p->heap_decoders / 1024), rdp_codec_name(most), (unsigned long)(c->heap_kept / 1024),
+		(unsigned long)(p->surface_bytes_peak / 1024));
+}
+
 /* One summary for the log: what the issue asks T05 to record. */
 static void report(const rdp_status *st)
 {
@@ -351,6 +404,12 @@ static void report(const rdp_status *st)
 	diag_logf("rdp error 0x%08lX %s", (unsigned long)st->error, st->error_name);
 	diag_logf("rdp cert %s; security %s", st->cert_result[0] ? st->cert_result : "-",
 		st->security[0] ? st->security : "-");
+	if (st->caps_refused || st->pipeline) {
+		diag_logf("rdp capabilities: %s%s", st->caps_refused ? "refused by the host (Deactivate All); " : "",
+			st->pipeline_retry ? "connected again with the graphics pipeline"
+					   : (st->pipeline ? "graphics pipeline offered, refused classic earlier in this run"
+							   : (s_target.pipeline_allowed ? "pipeline not tried" : "not a New 3DS: no pipeline")));
+	}
 	for (int stage = 0; stage <= (int)st->stage && stage < RDP_STAGE_COUNT; stage++) {
 		diag_logf("rdp   %-8s %-4s %lu ms", rdp_stage_name(stage),
 			(stage < (int)st->stage || st->stage_ok[stage]) ? "ok" : "FAIL", (unsigned long)st->stage_ms[stage]);
@@ -362,7 +421,8 @@ static void report(const rdp_status *st)
 	if (gfx->width != 0) {
 		diag_logf("rdp desktop asked %ux%u, negotiated %ux%u %u bpp, %s; shown %ux%u at %u,%u%s",
 			s_target.width, s_target.height, gfx->width, gfx->height, gfx->color_depth,
-			gfx->classic ? "classic bitmap updates and orders" : "NOT classic", gfx->layout.width,
+			gfx->classic ? "classic bitmap updates and orders" : (gfx->pipeline ? "graphics pipeline" : "NOT classic"),
+			gfx->layout.width,
 			gfx->layout.height, gfx->layout.x, gfx->layout.y,
 			rdp_layout_cropped(&gfx->layout) ? " (1:1, panned)" : "");
 		if (gfx->frames > 0) {
@@ -386,8 +446,13 @@ static void report(const rdp_status *st)
 		(unsigned long)(mem.heap_limit / 1024));
 	diag_logf("rdp matrix: %ux%u -> %ux%u %u bpp %s; connect %lu ms, 1st update %lu ms; %s", s_target.width,
 		s_target.height, gfx->width, gfx->height, gfx->color_depth,
-		gfx->width == 0 ? "-" : (gfx->classic ? "classic" : "NOT classic"), (unsigned long)st->connect_ms,
-		(unsigned long)(gfx->frames > 0 ? gfx->first_frame_ms : 0), rdp_failure_title(st->failure));
+		gfx->width == 0 ? (st->caps_refused ? "capabilities refused" : "-")
+				: (gfx->classic ? "classic" : (gfx->pipeline ? "pipeline" : "NOT classic")),
+		(unsigned long)st->connect_ms, (unsigned long)(gfx->frames > 0 ? gfx->first_frame_ms : 0),
+		rdp_failure_title(st->failure));
+	if (gfx->pipeline) {
+		report_pipeline(st);
+	}
 }
 
 /*
@@ -456,6 +521,8 @@ void rdp_probe_start(const profile *target, u32 timeout_ms)
 	s_target.timeout_ms = timeout_ms;
 	ui_profile_desktop(target, &s_target.width, &s_target.height);
 	s_target.log_file = ui_settings()->logging;
+	/* The pipeline needs the New 3DS's 804 MHz mode (T18). */
+	s_target.pipeline_allowed = platform_is_new_3ds();
 
 	diag_mem_sample(&s_mem_start);
 	s_heap_peak = s_mem_start.heap_used;
@@ -480,12 +547,23 @@ void rdp_probe_start(const profile *target, u32 timeout_ms)
 	draw(&st);
 }
 
+/* The CPU speed the Settings tab chose, after a graphics pipeline session (T18). */
+static void restore_cpu(void)
+{
+	if (s_cpu_raised) {
+		s_cpu_raised = false;
+		platform_set_fast_cpu(ui_settings()->fast_cpu);
+		diag_logf("rdp: cpu back to %s", platform_cpu_name());
+	}
+}
+
 /* Free the finished connection's context. */
 static void close_probe(void)
 {
 	diag_mem mem;
 
 	rdp_finish();
+	restore_cpu();
 	diag_mem_sample(&mem);
 	diag_logf("rdp context freed, heap %luK (start %luK)", (unsigned long)(mem.heap_used / 1024),
 		(unsigned long)(s_mem_start.heap_used / 1024));
@@ -519,8 +597,19 @@ bool rdp_probe_update(u32 keys_down, u32 keys_held, u32 keys_up)
 			s_wifi_min = bars;
 		}
 	}
+	/* The graphics pipeline runs at 804 MHz with the L2 cache, as soon as it is offered (T18). */
+	if (st.pipeline && !st.finished && !platform_fast_cpu()) {
+		platform_set_fast_cpu(true);
+		s_cpu_raised = true;
+		diag_logf("rdp: cpu %s for the graphics pipeline", platform_cpu_name());
+		graphics_draw_status();
+	}
 
 	if (st.cert_pending) {
+		/* A reconnect inside the session (GNOME's redirection after the login screen) can ask too. */
+		if (rdp_view_shown()) {
+			show_status();
+		}
 		if (keys_down & KEY_A) {
 			rdp_decide_certificate(RDP_CERT_ACCEPT);
 		} else if ((keys_down & KEY_X) && st.cert.can_save) {
@@ -594,6 +683,7 @@ void rdp_probe_shutdown(void)
 
 	rdp_abort();
 	rdp_finish();
+	restore_cpu();
 	rdp_get_status(&st);
 	if (!s_reported) {
 		report(&st);

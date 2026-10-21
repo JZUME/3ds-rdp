@@ -1,0 +1,23 @@
+diff --git a/libfreerdp/core/connection.c b/libfreerdp/core/connection.c
+index 5388c63..eaa7a38 100644
+--- a/libfreerdp/core/connection.c
++++ b/libfreerdp/core/connection.c
+@@ -1359,6 +1359,18 @@ state_run_t rdp_client_connect_demand_active(rdpRdp* rdp, wStream* s)
+ 			if (!rdp_recv_demand_active(rdp, s, pduSource, length))
+ 				return STATE_RUN_FAILED;
+ 			return STATE_RUN_ACTIVE;
++		case PDU_TYPE_DEACTIVATE_ALL:
++			/* 3ds-rdp: a host that refuses the client's capabilities (GNOME Remote Desktop
++			 * without the graphics pipeline) deactivates instead of sending its first Demand
++			 * Active. Say so in the last error; the host sent no error info. */
++			if (!rdp_finalize_is_flag_set(rdp, FINALIZE_DEACTIVATE_REACTIVATE))
++			{
++				WLog_Print(rdp->log, WLOG_ERROR,
++				           "Deactivate All before the first Demand Active: the server refused "
++				           "the client's capabilities");
++				freerdp_set_last_error_if_not(rdp->context, FREERDP_ERROR_SERVER_DENIED_CONNECTION);
++			}
++			return rdp_recv_out_of_sequence_pdu(rdp, s, pduType, length);
+ 		default:
+ 			return rdp_recv_out_of_sequence_pdu(rdp, s, pduType, length);
+ 	}
