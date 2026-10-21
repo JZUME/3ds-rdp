@@ -3,6 +3,7 @@
  * link FreeRDP. scripts/freerdp-3ds-build.sh builds the real one.
  */
 #include "diag/diag.h"
+#include "rdp/passwords.h"
 #include "rdp/rdp.h"
 
 bool rdp_probe_available(void)
@@ -76,4 +77,70 @@ void rdp_touch_button(rdp_button button, bool down)
 void rdp_touch_click(rdp_button button)
 {
 	(void)button;
+}
+
+/* Saved passwords (T19) need OpenSSL: without a connection there is nothing to save. */
+bool passwords_supported(void)
+{
+	return false;
+}
+
+void passwords_init(bool enabled, const profile_list *profiles)
+{
+	(void)profiles;
+	if (enabled) {
+		diag_logf("passwords: not in this build (plain make)");
+	}
+}
+
+bool passwords_enabled(void)
+{
+	return false;
+}
+
+bool passwords_enable(bool enabled)
+{
+	return !enabled;
+}
+
+bool passwords_saved(const profile *p)
+{
+	(void)p;
+	return false;
+}
+
+password_lookup passwords_get(const profile *p, char *out, size_t size)
+{
+	(void)p;
+	if (size > 0) {
+		out[0] = '\0';
+	}
+	return PASSWORD_NONE;
+}
+
+bool passwords_hold(const profile *p, const char *password)
+{
+	(void)p;
+	(void)password;
+	return false;
+}
+
+bool passwords_holding(void)
+{
+	return false;
+}
+
+bool passwords_commit(void)
+{
+	return false;
+}
+
+void passwords_release(void)
+{
+}
+
+bool passwords_forget(const profile *p)
+{
+	(void)p;
+	return false;
 }

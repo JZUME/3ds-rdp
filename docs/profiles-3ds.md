@@ -1,6 +1,6 @@
 # Connection profiles and certificate decisions (T13)
 
-**Status:** Connections are now made to saved **profiles** (host, port, user name, desktop size), managed on a new lower-screen **Hosts** tab. No password is ever stored. An untrusted server certificate is checked again to say **why** it is not trusted: self-signed, unknown issuer, name mismatch, expired or not yet valid. The prompt shows that with the host, the dates and the SHA-256 fingerprint. The user can accept the certificate until the app exits or **save** the decision on the SD card. A certificate outside its dates can be accepted but never saved. A **different** certificate for a host accepted or saved before is rejected without a prompt; the old one can then be forgotten on purpose. Each failed connection ends with a plain-words category (host name not found, host unreachable, wrong user name or password, certificate changed, ...) and **A** connects again. On Linux, a host test checks the file formats, the trust rules and the certificate checks against certificates it makes ([below](#host-test)). The unchanged backend source was also run against FreeRDP's NLA server on loopback, with every certificate case and every failure category ([below](#desktop-loopback-check)). **It has not run on hardware yet.**
+**Status:** Connections are now made to saved **profiles** (host, port, user name, desktop size), managed on a new lower-screen **Hosts** tab. No password is stored (since [T19](credentials-3ds.md), unless the user turns on saved passwords, which are encrypted in a file of their own). An untrusted server certificate is checked again to say **why** it is not trusted: self-signed, unknown issuer, name mismatch, expired or not yet valid. The prompt shows that with the host, the dates and the SHA-256 fingerprint. The user can accept the certificate until the app exits or **save** the decision on the SD card. A certificate outside its dates can be accepted but never saved. A **different** certificate for a host accepted or saved before is rejected without a prompt; the old one can then be forgotten on purpose. Each failed connection ends with a plain-words category (host name not found, host unreachable, wrong user name or password, certificate changed, ...) and **A** connects again. On Linux, a host test checks the file formats, the trust rules and the certificate checks against certificates it makes ([below](#host-test)). The unchanged backend source was also run against FreeRDP's NLA server on loopback, with every certificate case and every failure category ([below](#desktop-loopback-check)). **It has not run on hardware yet.**
 **Date:** 20 October 2026
 **Issue:** [T13](https://github.com/soup-bowl/3ds-rdp/issues/13)
 **Scope:** Host, port and user settings; the certificate warning; saved trust decisions and changed-certificate detection; no stored passwords; understandable errors; disconnect and reconnect.
@@ -10,7 +10,7 @@
 | Area | Before | T13 |
 | --- | --- | --- |
 | Target | One host and port in `net-test.cfg` (T02 harness), desktop size chosen with **←**/**→** for the run | Up to six profiles in `profiles.cfg`: host, port, user name (optional) and desktop size. The first one is made from `net-test.cfg` once |
-| Credentials | User name and password asked for at every connection; the user name remembered in memory | The profile's user name is used and only the password is asked for (both if the profile has no user name). Passwords are still never stored |
+| Credentials | User name and password asked for at every connection; the user name remembered in memory | The profile's user name is used and only the password is asked for (both if the profile has no user name). Passwords are still never stored (T19 adds an opt-in, encrypted, [elsewhere](credentials-3ds.md)) |
 | Certificate callback | `VerifyCertificateEx` with FreeRDP's fingerprint, and a mismatch flag | `VerifyX509Certificate` with the PEM of the certificate and its chain, which the client checks again with OpenSSL ([`rdp_cert.c`](../source/rdp/rdp_cert.c)) |
 | Prompt | Host, CN, issuer, fingerprint, mismatch. **A** until exit, **B** reject | Also why it is not trusted, the validity dates (with the 3DS's own date when they are the problem). **A** until exit, **X** accept and save, **B** reject |
 | Remembered certificates | In memory until exit | In memory until exit, or saved in `known-hosts` |
@@ -63,7 +63,7 @@ user=casey
 size=800x480
 ```
 
-It is read leniently: unknown keys, invalid values and sections without a valid host are skipped (and counted in the log), and the rest is kept. **There is no password key.** A `password=` line added by hand is ignored and is gone after the next save. The host test checks this.
+It is read leniently: unknown keys, invalid values and sections without a valid host are skipped (and counted in the log), and the rest is kept. **There is no password key.** A `password=` line added by hand is ignored and is gone after the next save. The host test checks this. Saved passwords ([T19](credentials-3ds.md)), when turned on, go in `credentials.bin`, encrypted, never here.
 
 ## Certificates
 
@@ -140,15 +140,17 @@ A connect again   B close
 
 Like the password, the outcome is in the log as well (`rdp outcome: ...`).
 
-**Disconnect and reconnect:** **START** disconnects as before (FreeRDP sends the user-requested ultimatum). Afterwards, **A** connects to the same profile again: the password is asked for again, because it was never kept; the certificate accepted or saved is not asked about again. There is still no automatic retry: each wrong password counts towards the host's lockout policy.
+**Disconnect and reconnect:** **START** disconnects as before (FreeRDP sends the user-requested ultimatum). Afterwards, **A** connects to the same profile again: the password is asked for again, because it was never kept; the certificate accepted or saved is not asked about again. There is still no automatic retry: each wrong password counts towards the host's lockout policy. ([T19](credentials-3ds.md#reconnection-rules): with saved passwords on and one saved for the profile, **A** uses it, and a lost session is connected to again on its own a few times; a refused saved password is still never retried.)
 
 ## Keeping secrets out of files and logs
 
-- No password field in any file, and none in any struct that is saved. The password goes from the system keyboard into FreeRDP's settings and is wiped from the client's buffers on every path, as in [T06](nla-3ds.md#keeping-the-password-secret).
+With saved passwords off (the default, [T19](credentials-3ds.md)), all of this still holds as written. With them on, a password is written only to `credentials.bin`, sealed with AES-256-GCM under a key from the console, and the rest of the list still holds.
+
+- No password field in any of these files, and none in any struct that is saved with them. The password goes from the system keyboard into FreeRDP's settings and is wiped from the client's buffers on every path, as in [T06](nla-3ds.md#keeping-the-password-secret).
 - `profiles.cfg` holds the user name, which is not a secret, and only when the user typed it into the profile.
 - `known-hosts` holds public fingerprints only.
 - `diag.log` gets hosts, ports, user names, fingerprints, stages and errors. The [loopback check](#desktop-loopback-check) searched every file the client wrote (`diag.log`, `rdp-wlog.log`, `known-hosts`, the snapshots) for both test passwords and found none.
-- The known gap from T06 remains: libctru's software keyboard frees its shared buffer without clearing it.
+- The known gap from T06 is closed by T19: the software keyboard's shared buffer is cleared before it is freed after a password ([credentials-3ds.md](credentials-3ds.md#keeping-secrets-out-of-logs-and-memory)).
 
 ## Code
 
@@ -226,5 +228,5 @@ Not yet run.
 
 - **Hardware run** ([above](#hardware-test-procedure)).
 - **Windows certificate renewal** shows a saved host as changed, as intended; how often that happens in practice (by default every six months) will show whether the forget-and-review step needs to be easier.
-- **Keyboard shared memory** is still not cleared after password entry ([T06](nla-3ds.md#keeping-the-password-secret)).
+- ~~**Keyboard shared memory** is still not cleared after password entry~~: cleared since [T19](credentials-3ds.md#keeping-secrets-out-of-logs-and-memory).
 - **A CA bundle** is not shipped: public CAs rarely sign RDP host certificates, and `ca-certs.pem` covers an organisation's own CA.

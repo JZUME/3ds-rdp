@@ -43,6 +43,26 @@ const char *platform_model_name(void);
 /* The Wi-Fi signal in bars, 0 to 3, as the HOME Menu shows it (T14). */
 u8 platform_wifi_bars(void);
 
+/*
+ * A secret unique to this console and the same every time (T19): the key
+ * for saved passwords is derived from it. CFGU_GenHashConsoleUnique()
+ * with this app's salt: a hash of the console's LocalFriendCodeSeed that
+ * no file on the SD card holds. False if the cfg service will not give
+ * it. The caller clears out after use; never log it.
+ */
+#define PLATFORM_SECRET_SIZE 8
+bool platform_console_secret(u8 out[PLATFORM_SECRET_SIZE]);
+
+/*
+ * Around a system keyboard that takes a password (T19; the gap T06 left).
+ * libctru's swkbdInputText() hands the text back through a block it gets
+ * from memalign(0x1000, ...) and frees without clearing. While this is on,
+ * that block is remembered and cleared before it is freed: the link wraps
+ * memalign() and free() (secret_input.c, the Makefile). Turning it off
+ * says whether a block was cleared since it was turned on. Main thread.
+ */
+bool platform_secret_input(bool on);
+
 void platform_select_top(void);
 void platform_select_bottom(void);
 void platform_select_panel(void);

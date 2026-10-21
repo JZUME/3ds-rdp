@@ -31,7 +31,7 @@ Cancelling either keyboard cancels the probe. Asking first keeps typing time out
 - `rdp_start()` copies the password into FreeRDP's settings and wipes the caller's buffer with a non-elidable loop (`rdp_wipe()`) on every path, including failures. The probe also wipes its whole credentials struct.
 - FreeRDP keeps the password in the context's settings (and its backup copy) until the context is freed, and frees setting strings with `winpr_zfree()`, which clears them. WinPR's NTLM identity is cleared the same way when NLA is freed. The context is freed when the probe screen closes.
 - The user name is remembered in memory for the next prompt and never saved.
-- **Known gap:** libctru's software keyboard hands the text back through a shared-memory block that it frees without clearing (`swkbdInputText()` in `libctru/source/applets/swkbd.c`, v2.7.0). The password can therefore stay in freed heap memory until something reuses it. Nothing in the app reads freed memory, and this is acceptable for the experiment, but a release build should clear that block (for example with a patched `swkbdInputText()` or a wrapper that allocates it).
+- **Known gap (closed in [T19](credentials-3ds.md#keeping-secrets-out-of-logs-and-memory)):** libctru's software keyboard hands the text back through a shared-memory block that it frees without clearing (`swkbdInputText()` in `libctru/source/applets/swkbd.c`, v2.7.0). The password could therefore stay in freed heap memory until something reused it. The app now links with `--wrap=memalign,--wrap=free` and clears that block before it is freed whenever a password prompt is open.
 
 ## Authentication path
 
@@ -171,7 +171,7 @@ The `rdp-wlog.log` lines are as in T05: OpenSSL's legacy provider, the unsupport
 - **Wrong password on Windows** is untested on hardware ([above](#hardware-results)). Check it when the client next runs against a host.
 - **Why the fourth connect timed out** after three clean sessions. Watch for it in the next run: if it repeats, check whether the host still listens (`netstat -an | findstr 3389`) and whether a T02 TCP probe connects.
 - **Microsoft accounts** sign in with the e-mail address as the user name. If a host rejects that, try `MicrosoftAccount\name@example.com`.
-- **Keyboard shared memory** is not cleared after password entry ([above](#keeping-the-password-secret)).
+- ~~**Keyboard shared memory** is not cleared after password entry~~: cleared since [T19](credentials-3ds.md#keeping-secrets-out-of-logs-and-memory).
 - **Account lockout:** there is no retry limit in the client; the host's lockout policy applies.
 - **Kerberos-only** hosts and domains are still out of scope (`WITH_KRB5=OFF`).
 - **CA bundle and remembered decisions** on the SD card: T13.
