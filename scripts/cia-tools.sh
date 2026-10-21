@@ -21,14 +21,27 @@ fetch() {
 	echo "${name}: $(sha256sum "${work}/${name}.zip" | cut -d' ' -f1) ${url}"
 	mkdir -p "${work}/${name}"
 	unzip -q "${work}/${name}.zip" -d "${work}/${name}"
-	bin="$(find "${work}/${name}" -type f -path "${glob}" | head -n 1)"
+	# A zip can hold builds for several platforms: take the first that runs here
+	# (126/127 is a binary for another architecture or C library).
+	local candidate rc bin=""
+	while IFS= read -r candidate; do
+		chmod +x "${candidate}"
+		rc=0
+		"${candidate}" </dev/null >/dev/null 2>&1 || rc=$?
+		if [[ "${rc}" != 126 && "${rc}" != 127 ]]; then
+			bin="${candidate}"
+			break
+		fi
+	done < <(find "${work}/${name}" -type f -path "${glob}" | sort)
 	if [[ -z "${bin}" ]]; then
-		echo "${name}: no ${glob} in ${url}" >&2
+		echo "${name}: no ${glob} in ${url} runs on this machine; the zip holds:" >&2
+		(cd "${work}/${name}" && find . -type f) >&2
 		exit 1
 	fi
+	echo "${name}: using ${bin#"${work}/${name}/"}"
 	install -D -m 0755 "${bin}" "${dest}/${name}"
 }
 
 fetch makerom "${MAKEROM_URL}" "*/makerom"
-fetch bannertool "${BANNERTOOL_URL}" "*linux*/bannertool"
+fetch bannertool "${BANNERTOOL_URL}" "*/bannertool"
 echo "installed makerom ${MAKEROM_VERSION} and bannertool ${BANNERTOOL_VERSION} in ${dest}"
