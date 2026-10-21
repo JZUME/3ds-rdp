@@ -41,7 +41,7 @@ Server rows: a Server host without the Remote Desktop Session Host role allows t
 | Console | Ran | Heap limit | Peak heap | Connection thread (`rx` busy) | Present / flush | Input to screen | Source |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | **New 3DS**, 804 MHz + L2 | RDP sessions (T05–T09) | **90,496K** | **9,244K** at 400 × 240, **10,659K** at 1200 × 720 (with patch 0003); 14,609K at 400 × 240 before it ([T07](graphics-3ds.md#hardware-results)) | 1.7 % mean, 17.6 % worst 10 s at 400 × 240; 4.5 % mean, 20.1 % worst at 1200 × 720 | `dirty` 0.06–0.13 ms a drawn frame; flush 0.30 ms every frame | Mean **138 ms** (50 probes) and **316 ms** (20 probes) on two runs; outliers to 1.96 s | [T09](dirty-regions-3ds.md#hardware-results) |
-| New 3DS, 268 MHz, no L2 (Old-class **approximation**) | Connecting and the first updates only: T05–T07 ran at the default speed. An interactive session at 268 MHz has not run | as above | 14,609K at 400 × 240 (T07, before patch 0003) | Untested | Untested | Untested | [T05](freerdp-3ds.md#hardware-results)–[T07](graphics-3ds.md#hardware-results); [T08 step 11](desktop-3ds.md#hardware-test-procedure) and [T09 step 7](dirty-regions-3ds.md#hardware-test-procedure) are optional and not done |
+| New 3DS, 268 MHz, no L2 (Old-class **approximation**) | Connecting and the first updates (T05–T07, the default speed then); an interactive session **reported working**, no figures ([run 1](#run-1)) | as above | 14,609K at 400 × 240 (T07, before patch 0003); a session: not recorded | Not recorded | Not recorded | Not recorded | [T05](freerdp-3ds.md#hardware-results)–[T07](graphics-3ds.md#hardware-results), [run 1](#run-1) |
 | New 3DS XL | Not run | Untested | Untested | Untested | Untested | Untested | |
 | New 2DS XL | WinPR test only ([T04](winpr-3ds.md#hardware-results)); not the RDP client | Untested | Untested | Untested | Untested | Untested | |
 | **Old 3DS** | Not run | Untested | Untested | Untested | Untested | Untested | |
@@ -114,6 +114,14 @@ One pass of this procedure fills one row of the host matrix and one row of the c
 14. Exit with **START** and copy `diag.log` and `rdp-wlog.log`. Check neither holds the password.
 15. For each session, copy the two `rdp matrix:` lines, `rdp profile`, `rdp latency … probes`, `rdp present` and `rdp flush`, into a new run section below. Fill the matrix rows from them, and mark anything the run skipped **untested**.
 16. Update the [statement](#supported-host-and-supported-device-statement).
+
+## Hardware results
+
+### Run 1
+
+New 3DS switched to 268 MHz without L2 on the harness screen, 21 October 2026; reported by the project owner, no logs posted. Host: the Windows 11 machine from T05–T09. **"It all seems to work fine."** Which build, desktop sizes and activities were used was not recorded.
+
+This is the first interactive session at the Old-class clock speed: the client stays usable at a third of the clock without the L2 cache, on New hardware. It is not an Old-console result (memory and Wi-Fi differ), and it gives no figures: a logged run of [steps 7, 10 and 12](#run-lan-good-signal) would give `rx` busy, `present`, latency and peak heap at 268 MHz for the row above.
 
 ## What the log records
 
