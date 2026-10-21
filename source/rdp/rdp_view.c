@@ -1220,7 +1220,7 @@ void rdp_view_panel(const rdp_status *st, bool force)
 		snprintf(zoom, sizeof(zoom), "1:1");
 	}
 	panel_row(1, "%ux%u %ubpp %s %s %s", gfx->width, gfx->height, gfx->color_depth,
-		gfx->classic ? "classic" : "NOT classic", zoom, s_shown ? "desktop" : "status");
+		gfx->classic ? "classic" : (gfx->pipeline ? "pipeline" : "NOT classic"), zoom, s_shown ? "desktop" : "status");
 	if (rdp_layout_cropped(&gfx->layout)) {
 		panel_row(2, "upd %lu ptr %d,%d at %u,%u %s%s%s", (unsigned long)gfx->frames, s_px, s_py,
 			gfx->layout.src_x, gfx->layout.src_y, s_left ? "L" : "-", s_right ? "R" : "-", errors ? " ERR" : "");

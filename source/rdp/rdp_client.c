@@ -1,14 +1,16 @@
 /*
- * FreeRDP client backend (T05, T06, T07, T08, T13): client entry point,
- * settings, transport and certificate callbacks, credentials, and the
- * connection thread. The graphics callbacks (T07) are in rdp_graphics.c,
- * the input queue (T08) in rdp_input.c, the certificate checks and
- * decisions (T13) in rdp_cert.c and rdp_trust.c.
+ * FreeRDP client backend (T05, T06, T07, T08, T13, T18): client entry
+ * point, settings, transport and certificate callbacks, credentials, and
+ * the connection thread. The graphics callbacks (T07) are in
+ * rdp_graphics.c, the graphics pipeline (T18) in rdp_pipeline.c, the input
+ * queue (T08) in rdp_input.c, the certificate checks and decisions (T13)
+ * in rdp_cert.c and rdp_trust.c.
  *
  * Threads: rdp_start(), rdp_get_status(), rdp_decide_certificate(),
  * rdp_abort() and rdp_finish() are called by the main thread. Every FreeRDP
- * callback runs on the connection thread. s_lock guards s_status and the
- * certificate decision.
+ * callback runs on the connection thread. s_lock guards s_status, the
+ * certificate decision, and s_context while the connection thread replaces
+ * it for the graphics pipeline (T18).
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -30,6 +32,7 @@
 #include "rdp_cert.h"
 #include "rdp_graphics.h"
 #include "rdp_input.h"
+#include "rdp_pipeline.h"
 
 #include <openssl/crypto.h>
 #include <winpr/synch.h>
@@ -54,9 +57,13 @@
 /* How long a session event wait may block before re-checking for an abort. */
 #define RDP_EVENT_WAIT_MS 100
 
+/* Hosts remembered as refusing classic graphics, until the app exits (T18). */
+#define PIPELINE_HOSTS_MAX 8
+
 /* [MS-RDPBCGR] 2.2.1.2.1 selectedProtocol; FreeRDP keeps its names private. */
 #define RDP_PROTOCOL_SSL 0x00000001
 #define RDP_PROTOCOL_HYBRID 0x00000002
+#define RDP_PROTOCOL_RDSTLS 0x00000004
 #define RDP_PROTOCOL_HYBRID_EX 0x00000008
 
 typedef struct {
@@ -77,6 +84,19 @@ static u64 s_stage_start_ms;
 static bool s_cert_decided; /* a callback decided the certificate on this connection */
 static bool s_user_abort;   /* rdp_abort() was called */
 static net_stage s_net_failed; /* where our TCP connect failed; NET_STAGE_COUNT if it did not */
+static bool s_pipeline;     /* this connection attempt offers the graphics pipeline (T18) */
+static bool s_redirected;   /* connecting again inside the session, until it is active (T18) */
+
+/*
+ * Hosts that refused classic graphics in this run (T18): the next
+ * connection to one offers the pipeline straight away. Written by the
+ * connection thread, read by rdp_start() while none runs.
+ */
+static struct {
+	char host[RDP_HOST_MAX];
+	u16 port;
+} s_pipeline_hosts[PIPELINE_HOSTS_MAX];
+static size_t s_pipeline_host_count;
 
 static u32 since(u64 start)
 {
@@ -525,6 +545,8 @@ static const char *protocol_name(UINT32 protocol)
 		return "HYBRID_EX (CredSSP, EUA)";
 	case RDP_PROTOCOL_SSL:
 		return "SSL (TLS only)";
+	case RDP_PROTOCOL_RDSTLS:
+		return "RDSTLS (redirection)";
 	case 0:
 		return "RDP (standard security)";
 	default:
@@ -536,10 +558,21 @@ static void rdp_state_changed(void *context, const StateChangedEventArgs *e)
 {
 	rdpContext *rdp_context = context;
 	bool first_mcs;
+	bool reconnect;
+	bool reactivated;
 
 	EnterCriticalSection(&s_lock);
 	copy_text(s_status.state, sizeof(s_status.state), freerdp_state_string(e->newState));
 	first_mcs = e->newState >= CONNECTION_STATE_MCS_CREATE_REQUEST && s_status.stage < RDP_STAGE_SESSION;
+	/* A new connection inside the session: a server redirection, as GNOME's Remote Login does after its login screen (T18). */
+	reconnect = e->newState == CONNECTION_STATE_MCS_CREATE_REQUEST && s_status.connected;
+	if (reconnect) {
+		s_redirected = true;
+	}
+	reactivated = e->newState == CONNECTION_STATE_ACTIVE && s_redirected;
+	if (reactivated) {
+		s_redirected = false;
+	}
 	LeaveCriticalSection(&s_lock);
 
 	diag_logf("state %s", freerdp_state_string(e->newState));
@@ -559,6 +592,19 @@ static void rdp_state_changed(void *context, const StateChangedEventArgs *e)
 		diag_logf("rdp: NLA complete, security 0x%08lX %s, NTLMv2 through SPNEGO", (unsigned long)protocol,
 			protocol_name(protocol));
 		stage_enter(RDP_STAGE_SESSION);
+	}
+	if (reconnect) {
+		UINT32 protocol = freerdp_settings_get_uint32(rdp_context->settings, FreeRDP_SelectedProtocol);
+
+		EnterCriticalSection(&s_lock);
+		snprintf(s_status.security, sizeof(s_status.security), "%s", protocol_name(protocol));
+		LeaveCriticalSection(&s_lock);
+		diag_logf("rdp: connected again inside the session (server redirection), security 0x%08lX %s",
+			(unsigned long)protocol, protocol_name(protocol));
+	}
+	/* FreeRDP set its bitmap update decoders up again for the new connection. */
+	if (reactivated) {
+		rdp_graphics_reconnected(rdp_context);
 	}
 }
 
@@ -616,7 +662,7 @@ static int rdp_client_entry(RDP_CLIENT_ENTRY_POINTS *entry)
 /* --- Settings ----------------------------------------------------------- */
 
 /* docs/freerdp-audit.md, "Runtime settings the 3DS client must set". */
-static bool apply_settings(rdpSettings *settings, const rdp_target *target)
+static bool apply_settings(rdpSettings *settings, const rdp_target *target, bool pipeline)
 {
 	static const struct {
 		FreeRDP_Settings_Keys_Bool key;
@@ -632,7 +678,7 @@ static bool apply_settings(rdpSettings *settings, const rdp_target *target)
 		{ FreeRDP_IgnoreCertificate, FALSE },
 		{ FreeRDP_AutoAcceptCertificate, FALSE },
 		{ FreeRDP_AutoDenyCertificate, FALSE },
-		/* Each of these would load the rdpdr channel, which is not built. */
+		/* Each of these would load the rdpdr channel, which is not built (only drdynvc and rdpgfx are). */
 		{ FreeRDP_NetworkAutoDetect, FALSE },
 		{ FreeRDP_SupportHeartbeatPdu, FALSE },
 		{ FreeRDP_SupportMultitransport, FALSE },
@@ -655,7 +701,7 @@ static bool apply_settings(rdpSettings *settings, const rdp_target *target)
 	 * and the connection fails at capabilities exchange (seen in T06).
 	 */
 	return freerdp_settings_set_uint32(settings, FreeRDP_MultitransportFlags, 0) &&
-		rdp_graphics_settings(settings, target->width, target->height) &&
+		rdp_graphics_settings(settings, target->width, target->height, pipeline) &&
 		freerdp_settings_set_string(settings, FreeRDP_ServerHostname, target->host) &&
 		freerdp_settings_set_uint32(settings, FreeRDP_ServerPort, target->port) &&
 		freerdp_settings_set_uint32(settings, FreeRDP_TcpConnectTimeout, target->timeout_ms) &&
@@ -798,6 +844,10 @@ static const char *const s_failure_text[RDP_FAILURE_COUNT][2] = {
 	[RDP_FAILURE_SERVER] = { "Host ended the session", "The host gave the reason above." },
 	[RDP_FAILURE_LOST] = { "Connection lost",
 		"The Wi-Fi dropped, the lid was closed or\nthe host went away." },
+	[RDP_FAILURE_CAPABILITIES] = { "Host refused the client's capabilities",
+		"The host needs something this client does not\noffer. See diag.log and rdp-wlog.log." },
+	[RDP_FAILURE_NEEDS_NEW] = { "Host needs a New 3DS",
+		"This host requires the graphics pipeline,\nwhich needs a New 3DS." },
 	[RDP_FAILURE_OTHER] = { "Connection failed", "See diag.log and rdp-wlog.log." },
 };
 
@@ -809,6 +859,17 @@ const char *rdp_failure_title(rdp_failure failure)
 const char *rdp_failure_hint(rdp_failure failure)
 {
 	return failure < RDP_FAILURE_COUNT ? s_failure_text[failure][1] : "";
+}
+
+/*
+ * T18: the host sent a Deactivate All before its first Demand Active,
+ * refusing the client's capabilities. ports/freerdp/patches/0004 reports
+ * that as ERRINFO_SERVER_DENIED_CONNECTION without error info from the
+ * host; a host that denies a connection says so in its error info.
+ */
+static bool refused_capabilities(UINT32 error, UINT32 info)
+{
+	return error == FREERDP_ERROR_SERVER_DENIED_CONNECTION && info == 0;
 }
 
 /* Why the connection ended (T13), from the stage it reached and what FreeRDP and the host said. */
@@ -825,6 +886,10 @@ static rdp_failure classify(bool connected, bool user_disconnect, UINT32 error, 
 	}
 	if (s_user_abort) {
 		return RDP_FAILURE_CANCELLED;
+	}
+	/* Classic graphics refused on a console without the pipeline; otherwise whatever was offered last. */
+	if (refused_capabilities(error, info)) {
+		return !s_pipeline && !s_target.pipeline_allowed ? RDP_FAILURE_NEEDS_NEW : RDP_FAILURE_CAPABILITIES;
 	}
 	if (error == FREERDP_ERROR_CONNECT_LOGON_FAILURE || error == FREERDP_ERROR_CONNECT_WRONG_PASSWORD) {
 		return RDP_FAILURE_PASSWORD;
@@ -855,11 +920,175 @@ static rdp_failure classify(bool connected, bool user_disconnect, UINT32 error, 
 	}
 }
 
+/* --- Contexts ----------------------------------------------------------- */
+
+static void context_free(rdpContext *context)
+{
+	if (PubSub_UnsubscribeStateChanged(context->pubSub, rdp_state_changed) < 0) {
+		diag_logf("rdp: state event unsubscribe failed");
+	}
+	rdp_pipeline_unsubscribe(context);
+	freerdp_client_context_free(context);
+}
+
+/*
+ * A client context for one connection attempt, without credentials:
+ * settings, our transport callbacks, and the state and channel events.
+ * NULL with *why on failure.
+ */
+static rdpContext *context_new(const rdp_target *target, bool pipeline, const char **why)
+{
+	RDP_CLIENT_ENTRY_POINTS entry;
+	rdpTransportIo io;
+	const rdpTransportIo *current;
+	rdpContext *context;
+
+	rdp_client_entry(&entry);
+	context = freerdp_client_context_new(&entry);
+	if (context == NULL) {
+		*why = "freerdp_client_context_new failed";
+		return NULL;
+	}
+	if (!apply_settings(context->settings, target, pipeline)) {
+		*why = "settings rejected";
+		goto fail;
+	}
+
+	/* Replace only the connect, and wrap the TLS step to time it. */
+	current = freerdp_get_io_callbacks(context);
+	if (current == NULL) {
+		*why = "no transport callbacks";
+		goto fail;
+	}
+	s_default_io = *current;
+	io = *current;
+	io.TCPConnect = rdp_tcp_connect;
+	io.TLSConnect = rdp_tls_connect;
+	if (!freerdp_set_io_callbacks(context, &io)) {
+		*why = "freerdp_set_io_callbacks failed";
+		goto fail;
+	}
+
+	if (PubSub_SubscribeStateChanged(context->pubSub, rdp_state_changed) < 0 || !rdp_pipeline_subscribe(context)) {
+		*why = "event subscription failed";
+		goto fail;
+	}
+	return context;
+
+fail:
+	context_free(context);
+	return NULL;
+}
+
+static bool pipeline_host_known(const char *host, u16 port)
+{
+	for (size_t i = 0; i < s_pipeline_host_count; i++) {
+		if (s_pipeline_hosts[i].port == port && strcmp(s_pipeline_hosts[i].host, host) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static void pipeline_host_remember(const char *host, u16 port)
+{
+	size_t slot;
+
+	if (pipeline_host_known(host, port)) {
+		return;
+	}
+	/* Once the list is full, the newest takes the last place. */
+	slot = s_pipeline_host_count < PIPELINE_HOSTS_MAX ? s_pipeline_host_count++ : PIPELINE_HOSTS_MAX - 1;
+	copy_text(s_pipeline_hosts[slot].host, sizeof(s_pipeline_hosts[slot].host), host);
+	s_pipeline_hosts[slot].port = port;
+}
+
+/* Copy one credential setting from the refused attempt; an unset one stays unset. */
+static bool copy_setting(rdpSettings *to, const rdpSettings *from, FreeRDP_Settings_Keys_String key)
+{
+	return freerdp_settings_set_string(to, key, freerdp_settings_get_string(from, key));
+}
+
+/*
+ * The host refused the client's capabilities (T18). GNOME Remote Desktop
+ * does that to any client without the graphics pipeline. If this attempt
+ * offered classic graphics and the console can run the pipeline, connect
+ * again with it in a new context, with the same credentials; FreeRDP keeps
+ * them in the old context's settings, so nothing is asked again. Otherwise
+ * the connection ends here and classify() says why. Returns the context
+ * the connection now has.
+ */
+static rdpContext *refused(rdpContext *context, BOOL *connected, UINT32 *error)
+{
+	rdpContext *next;
+	const char *why = "credentials not copied";
+	bool aborted;
+
+	EnterCriticalSection(&s_lock);
+	s_status.caps_refused = true;
+	snprintf(s_status.note, sizeof(s_status.note), "%s",
+		s_pipeline ? "host refused the graphics pipeline too"
+			   : (s_target.pipeline_allowed ? "host refused classic graphics"
+							: "host needs the graphics pipeline: New 3DS only"));
+	LeaveCriticalSection(&s_lock);
+
+	if (s_pipeline) {
+		diag_logf("rdp: host refused the client's capabilities with the graphics pipeline offered");
+		return context;
+	}
+	diag_logf("rdp: host refused classic graphics (Deactivate All before the first Demand Active)%s",
+		s_target.pipeline_allowed ? "" : "; it needs the graphics pipeline, which needs a New 3DS");
+	if (!s_target.pipeline_allowed || s_user_abort) {
+		return context;
+	}
+	pipeline_host_remember(s_target.host, s_target.port);
+
+	freerdp_disconnect(context->instance);
+	log_heap("before the pipeline context");
+	next = context_new(&s_target, true, &why);
+	if (next == NULL || !copy_setting(next->settings, context->settings, FreeRDP_Username) ||
+		!copy_setting(next->settings, context->settings, FreeRDP_Domain) ||
+		!copy_setting(next->settings, context->settings, FreeRDP_Password)) {
+		diag_logf("rdp: graphics pipeline not tried: %s", why);
+		if (next != NULL) {
+			context_free(next);
+		}
+		return context;
+	}
+
+	/* rdp_abort() works on s_context under the lock: from here it ends the new attempt. */
+	EnterCriticalSection(&s_lock);
+	s_context = next;
+	s_pipeline = true;
+	aborted = s_user_abort;
+	s_status.pipeline = true;
+	s_status.pipeline_retry = true;
+	s_status.note[0] = '\0';
+	s_status.security[0] = '\0';
+	memset(s_status.stage_ok, 0, sizeof(s_status.stage_ok));
+	memset(s_status.stage_ms, 0, sizeof(s_status.stage_ms));
+	s_status.stage = RDP_STAGE_SETUP;
+	s_stage_start_ms = diag_now_ms();
+	LeaveCriticalSection(&s_lock);
+
+	context_free(context);
+	log_heap("pipeline context");
+	if (aborted && !freerdp_abort_connect_context(next)) {
+		diag_logf("rdp: abort failed");
+	}
+	diag_logf("rdp: connecting again with the graphics pipeline, 32 bpp");
+	*connected = freerdp_connect(next->instance);
+	*error = freerdp_get_last_error(next);
+	return next;
+}
+
+/* --- Connection thread, continued ------------------------------------- */
+
 static DWORD WINAPI rdp_thread(LPVOID arg)
 {
 	rdpContext *context = arg;
-	freerdp *instance = context->instance;
-	BOOL connected = freerdp_connect(instance);
+	freerdp *instance;
+	BOOL connected = freerdp_connect(context->instance);
 	UINT32 error = freerdp_get_last_error(context);
 	const char *logon_text;
 	bool user_disconnect = false;
@@ -867,6 +1096,17 @@ static DWORD WINAPI rdp_thread(LPVOID arg)
 	rdp_stage stage;
 	bool ok;
 	u32 ms;
+
+	/* Classic graphics refused: connect again with the pipeline, which the host may refuse too (T18). */
+	while (!connected && refused_capabilities(error, freerdp_error_info(context->instance))) {
+		rdpContext *next = refused(context, &connected, &error);
+
+		if (next == context) {
+			break;
+		}
+		context = next;
+	}
+	instance = context->instance;
 
 	EnterCriticalSection(&s_lock);
 	s_status.connected = connected;
@@ -986,9 +1226,7 @@ static bool apply_credentials(rdpSettings *settings, const rdp_credentials *cred
 
 bool rdp_start(const rdp_target *target, rdp_credentials *credentials)
 {
-	RDP_CLIENT_ENTRY_POINTS entry;
-	rdpTransportIo io;
-	const rdpTransportIo *current;
+	const char *why = NULL;
 	bool credentials_ok;
 
 	if (!s_lock_ready) {
@@ -1006,6 +1244,10 @@ bool rdp_start(const rdp_target *target, rdp_credentials *credentials)
 	s_target = *target;
 	s_user_abort = false;
 	s_net_failed = NET_STAGE_COUNT;
+	s_redirected = false;
+	/* A host that refused classic graphics earlier in this run gets the pipeline at once (T18). */
+	s_pipeline = target->pipeline_allowed && pipeline_host_known(target->host, target->port);
+	s_status.pipeline = s_pipeline;
 	s_start_ms = diag_now_ms();
 	s_stage_start_ms = s_start_ms;
 	s_status.running = true;
@@ -1050,50 +1292,27 @@ bool rdp_start(const rdp_target *target, rdp_credentials *credentials)
 		}
 	}
 
-	rdp_client_entry(&entry);
 	log_heap("before context");
-	s_context = freerdp_client_context_new(&entry);
+	s_context = context_new(target, s_pipeline, &why);
 	if (s_context == NULL) {
 		rdp_wipe(credentials->password, sizeof(credentials->password));
-		return fail_setup("freerdp_client_context_new failed");
+		return fail_setup(why);
 	}
 	log_heap("after context");
 
 	credentials_ok = apply_credentials(s_context->settings, credentials);
 	rdp_wipe(credentials->password, sizeof(credentials->password));
-
-	if (!apply_settings(s_context->settings, target)) {
-		rdp_finish();
-		return fail_setup("settings rejected");
-	}
 	if (!credentials_ok) {
 		rdp_finish();
 		return fail_setup("credentials incomplete or rejected");
 	}
 
-	/* Replace only the connect, and wrap the TLS step to time it. */
-	current = freerdp_get_io_callbacks(s_context);
-	if (current == NULL) {
-		rdp_finish();
-		return fail_setup("no transport callbacks");
-	}
-	s_default_io = *current;
-	io = *current;
-	io.TCPConnect = rdp_tcp_connect;
-	io.TLSConnect = rdp_tls_connect;
-	if (!freerdp_set_io_callbacks(s_context, &io)) {
-		rdp_finish();
-		return fail_setup("freerdp_set_io_callbacks failed");
-	}
-
-	if (PubSub_SubscribeStateChanged(s_context->pubSub, rdp_state_changed) < 0) {
-		rdp_finish();
-		return fail_setup("state event subscription failed");
-	}
-
 	diag_logf("rdp: %s", rdp_backend_version());
-	diag_logf("rdp: %s:%u, NLA only, %ux%u 16 bpp, tcp timeout %lu ms", target->host, target->port,
-		target->width, target->height, (unsigned long)target->timeout_ms);
+	diag_logf("rdp: %s:%u, NLA only, %ux%u %s, tcp timeout %lu ms", target->host, target->port, target->width,
+		target->height,
+		s_pipeline ? "32 bpp graphics pipeline (refused classic earlier in this run)"
+			   : (target->pipeline_allowed ? "16 bpp classic, pipeline if refused" : "16 bpp classic"),
+		(unsigned long)target->timeout_ms);
 
 	/* WinPR's CreateThread, so per-thread state is freed when it exits (T04). */
 	s_thread = CreateThread(NULL, RDP_THREAD_STACK, rdp_thread, s_context, 0, NULL);
@@ -1138,16 +1357,16 @@ void rdp_abort(void)
 		return;
 	}
 
+	/* Under the lock: the connection thread may replace the context for the graphics pipeline (T18). */
 	EnterCriticalSection(&s_lock);
 	if (s_status.running && s_status.note[0] == '\0') {
 		snprintf(s_status.note, sizeof(s_status.note), "aborted by user");
 	}
 	s_user_abort = true;
-	LeaveCriticalSection(&s_lock);
-
 	if (!freerdp_abort_connect_context(s_context)) {
 		diag_logf("rdp: abort failed");
 	}
+	LeaveCriticalSection(&s_lock);
 	/* Also ends a pending certificate prompt: rejected. */
 	rdp_decide_certificate(RDP_CERT_REJECT);
 }
@@ -1161,10 +1380,7 @@ void rdp_finish(void)
 	}
 
 	if (s_context != NULL) {
-		if (PubSub_UnsubscribeStateChanged(s_context->pubSub, rdp_state_changed) < 0) {
-			diag_logf("rdp: state event unsubscribe failed");
-		}
-		freerdp_client_context_free(s_context);
+		context_free(s_context);
 		s_context = NULL;
 	}
 }

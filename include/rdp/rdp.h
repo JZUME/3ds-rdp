@@ -41,6 +41,16 @@
  *
  * T10 adds one to one zoom: the viewport then shows a 400 x 240 window of
  * the desktop, panned by the view (rdp/layout.h, rdp_viewport_zoom()).
+ *
+ * T18 adds the graphics pipeline for hosts that refuse classic graphics
+ * (GNOME Remote Desktop). Every connection starts classic. A host that
+ * answers the client's capabilities with a Deactivate All instead of its
+ * first Demand Active has refused them: on a New 3DS (pipeline_allowed)
+ * the connection is made again at 32 bpp with the drdynvc and rdpgfx
+ * channels, and the pipeline's surfaces are copied into the same RGB565
+ * surface, so the viewport, zoom and dirty regions work as before. AVC is
+ * never advertised (T16 deferred it); hosts fall back to RemoteFX
+ * progressive.
  */
 
 #define RDP_HOST_MAX 64
@@ -112,6 +122,8 @@ typedef enum {
 	RDP_FAILURE_CANCELLED,    /* the user aborted before the session */
 	RDP_FAILURE_SERVER,       /* the host ended or refused the session */
 	RDP_FAILURE_LOST,         /* the connection dropped */
+	RDP_FAILURE_CAPABILITIES, /* the host refused the client's capabilities (T18) */
+	RDP_FAILURE_NEEDS_NEW,    /* the host needs the graphics pipeline, and this is not a New 3DS (T18) */
 	RDP_FAILURE_OTHER,
 	RDP_FAILURE_COUNT,
 } rdp_failure;
@@ -123,6 +135,12 @@ typedef struct {
 	u16 width;      /* desktop size asked for in the client core data */
 	u16 height;
 	bool log_file;  /* FreeRDP's log goes to rdp-wlog.log; otherwise it is off */
+	/*
+	 * New 3DS only (T18): a host that refuses classic graphics is connected
+	 * to again with the graphics pipeline. Otherwise that ends the
+	 * connection with RDP_FAILURE_NEEDS_NEW.
+	 */
+	bool pipeline_allowed;
 } rdp_target;
 
 /* "user", "DOMAIN\user" or "user@domain" in user; the domain is split off here. */
@@ -168,6 +186,46 @@ typedef struct {
 	u32 update_seq;   /* that update's viewport_seq */
 } rdp_marker;
 
+/* Graphics pipeline codecs (T18), from the surface commands' codec IDs. */
+typedef enum {
+	RDP_CODEC_UNCOMPRESSED,
+	RDP_CODEC_PROGRESSIVE, /* RemoteFX progressive, v1 and v2: what GNOME sends without AVC */
+	RDP_CODEC_REMOTEFX,    /* RemoteFX (CAVIDEO) */
+	RDP_CODEC_PLANAR,
+	RDP_CODEC_CLEARCODEC,
+	RDP_CODEC_ALPHA,
+	RDP_CODEC_AVC,         /* AVC420 and AVC444: never advertised (T16 deferred them), so refused */
+	RDP_CODEC_OTHER,
+	RDP_CODEC_COUNT,
+} rdp_codec;
+
+typedef struct {
+	u32 commands;      /* surface commands */
+	u32 errors;        /* of those, the ones FreeRDP could not decode */
+	u32 bytes;         /* compressed bytes */
+	u32 heap_kept;     /* heap growth across its commands: tiles and buffers the decoder kept */
+	rdp_timing decode; /* one surface command decoded into its surface */
+} rdp_codec_stats;
+
+/* The graphics pipeline (T18), since its channel opened. */
+typedef struct {
+	bool open;              /* the rdpgfx channel is open */
+	u32 opens;              /* times it opened: twice after a redirection (GNOME's login screen) */
+	u32 heap_open;          /* heap when it last opened */
+	u32 heap_decoders;      /* heap FreeRDP's pipeline decoders took when it opened */
+	u32 heap_peak;          /* sampled around each surface command and frame */
+	u32 context_bytes[RDP_CODEC_COUNT]; /* one decoder context of each kind, measured once */
+	u32 surfaces;           /* surfaces now */
+	u32 surface_bytes;      /* their 32 bpp pixels now */
+	u32 surface_bytes_peak;
+	u32 frames;             /* EndFrame PDUs */
+	rdp_timing frame;       /* StartFrame to EndFrame: the frame's commands, and its copy to the screen */
+	u32 fills;              /* solid fills */
+	u32 surface_copies;     /* surface to surface */
+	u32 cache_copies;       /* surface to cache and cache to surface */
+	rdp_codec_stats codec[RDP_CODEC_COUNT];
+} rdp_pipeline;
+
 /* What the session negotiated and painted (T07). Counts are since activation. */
 typedef struct {
 	bool active;            /* GDI surface allocated: the session is painting */
@@ -175,6 +233,7 @@ typedef struct {
 	u16 height;
 	u8 color_depth;         /* negotiated bits per pixel */
 	bool classic;           /* no surface commands and no graphics pipeline negotiated */
+	bool pipeline;          /* the graphics pipeline was negotiated (T18) */
 	u32 frames;             /* updates (BeginPaint to EndPaint) that painted something */
 	u32 viewport_frames;    /* of those, the ones that touched the 400 x 240 viewport */
 	u32 first_frame_ms;     /* activation to the end of the first painted update; 0 if none */
@@ -210,6 +269,7 @@ typedef struct {
 	rdp_layout layout;
 	rdp_marker marker;
 	rdp_perf perf;
+	rdp_pipeline gfx;       /* the graphics pipeline, when negotiated (T18) */
 } rdp_graphics;
 
 typedef struct {
@@ -233,12 +293,24 @@ typedef struct {
 	u32 error;              /* freerdp_get_last_error() at the end */
 	char error_name[64];
 	char note[96];          /* why the last stage stopped, in our words */
+	/*
+	 * T18: caps_refused, the host deactivated before its first Demand
+	 * Active, refusing the client's capabilities. pipeline, the connection
+	 * offers the graphics pipeline: connected to again with it after such a
+	 * refusal of classic graphics (pipeline_retry), or straight away to a
+	 * host that refused them earlier in this run.
+	 */
+	bool caps_refused;
+	bool pipeline;
+	bool pipeline_retry;
 	rdp_failure failure;    /* once finished (T13) */
 	u32 elapsed_ms;
 	rdp_graphics graphics;
 } rdp_status;
 
 const char *rdp_stage_name(rdp_stage stage);
+/* "progressive", "planar", ... */
+const char *rdp_codec_name(rdp_codec codec);
 
 /* "Wrong user name or password" and similar: one line of at most 40 characters. */
 const char *rdp_failure_title(rdp_failure failure);

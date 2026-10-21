@@ -88,9 +88,11 @@ ELF="${ROOT}/3ds-rdp.elf"
 MAP="${ROOT}/build/3ds-rdp.map"
 symbols="$(arm-none-eabi-nm "${ELF}")"
 # Weakly referenced symbols (see winpr-3ds.mk), and proof that the real
-# FreeRDP core, not the stub backend, is in the binary.
+# FreeRDP core, not the stub backend, is in the binary, with the graphics
+# pipeline's channels and its RemoteFX progressive decoder (T18).
 for symbol in getentropy _getentropy_r __syscall_tls_create __syscall_tls_set __syscall_tls_get \
-	__syscall_tls_delete freerdp_connect nla_client_begin freerdp_tls_connect SSL_connect gdi_init rdp_start; do
+	__syscall_tls_delete freerdp_connect nla_client_begin freerdp_tls_connect SSL_connect gdi_init rdp_start \
+	drdynvc_VirtualChannelEntryEx rdpgfx_DVCPluginEntry gdi_graphics_pipeline_init progressive_decompress; do
 	if ! grep -qE " [Tt] ${symbol}\$" <<<"${symbols}"; then
 		echo "3ds-rdp.elf: ${symbol} is not defined" >&2
 		exit 1
@@ -99,7 +101,7 @@ done
 
 # --- Report -----------------------------------------------------------------
 echo
-echo "FreeRDP ${FREERDP_TAG} (${FREERDP_COMMIT}), core + client common"
+echo "FreeRDP ${FREERDP_TAG} (${FREERDP_COMMIT}), core + client common + drdynvc/rdpgfx client channels"
 echo "OpenSSL ${OPENSSL_TAG} (${OPENSSL_COMMIT})"
 echo "toolchain: $(arm-none-eabi-gcc --version | head -n 1)"
 echo

@@ -81,8 +81,8 @@ Turning off Kerberos (`WITH_KRB5=OFF`) only removes the Kerberos option inside S
 | Windows Pro / Enterprise / Server, local account | NLA → SPNEGO → NTLMv2 with the local user name and password | Standard Windows behaviour. Confirm on hardware in T06. |
 | Windows, Microsoft account | Same, signing in with the account's e-mail address and **password** (a Windows Hello PIN does not work over NLA) | Not tested yet (T06/T14). |
 | Windows, domain-joined | The host prefers Kerberos but accepts NTLMv2 unless domain policy restricts NTLM | Not tested yet. Kerberos-only domains stay deferred. |
-| GNOME Remote Desktop, desktop sharing (user session) | NLA only: GNOME's FreeRDP-based server turns RDP and TLS-only security off, turns NLA on, and checks the configured user name and password through a WinPR NTLM SAM file (`src/grd-session-rdp.c`, `src/grd-rdp-sam.c` at `19a3efcf`, 17 Oct 2026) | The loopback test used the same mechanism (FreeRDP server + NTLM SAM file). Confirm against a real GNOME host in T06. |
-| GNOME Remote Desktop, remote login (system daemon, GDM) | First connection as above. After the graphical login GNOME sends a **server redirection** and the client reconnects with **RDSTLS**, using the redirection credentials the server encrypted to the client. | FreeRDP's client switches RDSTLS on by itself for such a redirect (`rdp_client_redirect` in `libfreerdp/core/connection.c`), and `rdstls.c` and `redirection.c` are in the retained build. No build switch is needed. The 3DS client must allow the reconnect, which goes through the same `TCPConnect` and certificate callbacks. Not tested yet. |
+| GNOME Remote Desktop, desktop sharing (user session) | NLA only: GNOME's FreeRDP-based server turns RDP and TLS-only security off, turns NLA on, and checks the configured user name and password through a WinPR NTLM SAM file (`src/grd-session-rdp.c`, `src/grd-rdp-sam.c` at `19a3efcf`, 17 Oct 2026) | NLA passes; GNOME then refuses any client without the graphics pipeline, so the session needs a New console ([T18](pipeline-3ds.md)). |
+| GNOME Remote Desktop, remote login (system daemon, GDM) | First connection as above. After the graphical login GNOME sends a **server redirection** and the client reconnects with **RDSTLS**, using the redirection credentials the server encrypted to the client. | FreeRDP's client switches RDSTLS on by itself for such a redirect (`rdp_client_redirect` in `libfreerdp/core/connection.c`), and `rdstls.c` and `redirection.c` are in the retained build. No build switch is needed. The reconnect goes through the same `TCPConnect` and certificate callbacks; GNOME's user session presents the system daemon's certificate, so the one accepted for the first connection matches. Works in the [T18 loopback check](pipeline-3ds.md#desktop-loopback-check) against a server that redirects as GNOME does; not tested on hardware. Like desktop sharing, it needs the graphics pipeline and so a New console. |
 | Hosts without NLA (TLS-only or legacy RDP security, for example older xrdp) | Not offered: the [runtime settings](#runtime-settings-the-3ds-client-must-set) turn TLS-only and RDP security off for the go/no-go work | Could come back later as an explicit, warned option. It is not needed for Windows or GNOME. |
 
 **Long-term risk:** Microsoft has deprecated NTLM. NTLMv1 is already gone from current Windows releases, and Microsoft has said it intends to replace NTLM for local accounts with Kerberos-based mechanisms (IAKerb, local KDC). NTLMv2 still works for RDP on current Windows, but if a future release disables it by default, local-account logins would need Kerberos support that this profile leaves out. T14 should record the Windows builds tested and recheck this.
@@ -96,10 +96,10 @@ The authoritative list is [`cmake/freerdp-minimal.cmake`](../cmake/freerdp-minim
 | Build shape | `BUILD_SHARED_LIBS=OFF`, no tests, fuzzers, manpages, WinPR tools, rdtk or third-party | Homebrew has no dynamic loader. |
 | Client | `WITH_CLIENT_COMMON=ON`, `WITH_CLIENT=ON`, `WITH_SAMPLE=ON`; SDL/X11/Wayland off | `libfreerdp-client` provides the context and entry-point API. `sfreerdp` is the thin reference client. |
 | Server | `WITH_SERVER`, `WITH_SHADOW`, `WITH_PROXY` and their interfaces off | The project is client-only. |
-| Channels | `WITH_CHANNELS=OFF`, `WITH_CLIENT_CHANNELS=OFF` | No static or dynamic virtual channels in the first session. Clipboard (T15) is re-enabled individually later. |
+| Channels | `WITH_CHANNELS=ON`, `WITH_CLIENT_CHANNELS=ON`, only `CHANNEL_DRDYNVC` and `CHANNEL_RDPGFX` (client side); every other `CHANNEL_<NAME>=OFF` | The graphics pipeline (T18) for hosts that refuse classic graphics. A classic connection loads neither. Clipboard (T15) is re-enabled individually later. |
 | Crypto | OpenSSL on; `WITH_MBEDTLS`/`WITH_LIBRESSL` off; `WITH_INTERNAL_MD4=ON`, `WITH_INTERNAL_RC4=ON` | See above. |
 | Authentication | `WITH_KRB5`, `WITH_AAD`, `WITH_PCSC`, `WITH_PKCS11`, smart-card emulation and `WITH_SSO_MIB` off; `WITH_JSON_DISABLED=ON` | Username/password logins through NTLMv2 inside CredSSP/SPNEGO (see [Authentication coverage](#authentication-coverage)). Kerberos-only sites are deferred. |
-| Graphics | FFmpeg, OpenH264, AV1, JPEG, swscale/cairo, YUV and OpenCL off; `WITH_SIMD=OFF` | Classic graphics only. The ARM11 has no NEON. |
+| Graphics | FFmpeg, OpenH264, AV1, JPEG, swscale/cairo, YUV and OpenCL off; `WITH_SIMD=OFF` | Classic graphics, and the pipeline with FreeRDP's own RemoteFX progressive, planar, ClearCodec and uncompressed decoders; no H.264, so AVC is never advertised (T16 deferred it). The ARM11 has no NEON. |
 | Audio | All codecs and back-ends off | Audio is deferred. |
 | Host integration | CUPS, FUSE, uriparser, systemd, unwind/execinfo off; `WITH_UNICODE_BUILTIN=ON`, `WITH_TIMEZONE_COMPILED=ON`, timezone/keyboard files off | No ICU, no files under `/usr/share`. Without `WITH_UNICODE_BUILTIN`, WinPR requires ICU on Linux. |
 | Debug | `WITH_DEBUG_ALL=OFF`, `WITH_VERBOSE_WINPR_ASSERT=OFF` | `WITH_DEBUG_ALL` can leak secrets into logs. |
@@ -111,9 +111,12 @@ Some features cannot be turned off at build time and have to be disabled in `rdp
 | Setting | Value | Why |
 | --- | --- | --- |
 | `FreeRDP_NetworkAutoDetect`, `FreeRDP_SupportHeartbeatPdu`, `FreeRDP_SupportMultitransport` | `FALSE` | **Found during the smoke test.** Each one defaults to `TRUE`, and `client/common/cmdline.c` then forces `DeviceRedirection`, which loads the `rdpdr` channel. With channels compiled out, pre-connect fails with `ERRCONNECT_PRE_CONNECT_FAILED`. |
-| `FreeRDP_DeviceRedirection`, `FreeRDP_AudioPlayback`, `FreeRDP_RedirectClipboard` | `FALSE` | No channels are built. |
-| `FreeRDP_SupportGraphicsPipeline`, `FreeRDP_RemoteFxCodec`, `FreeRDP_NSCodec`, `FreeRDP_GfxH264` | `FALSE` | Advertise classic bitmap updates and orders only, as T07 requires. |
-| `FreeRDP_ColorDepth` | `16` | Matches the planned RGB565 surface. Confirm against hosts in T07. |
+| `FreeRDP_DeviceRedirection`, `FreeRDP_AudioPlayback`, `FreeRDP_RedirectClipboard` | `FALSE` | Only `drdynvc` and `rdpgfx` are built. |
+| `FreeRDP_SupportGraphicsPipeline`, `FreeRDP_SupportDynamicChannels` | `FALSE`; `TRUE` for the pipeline | Classic bitmap updates and orders, as T07 requires. On a New console a host that refuses them is connected to again with the pipeline ([T18](pipeline-3ds.md#how-a-connection-goes-now)). |
+| `FreeRDP_RemoteFxCodec`, `FreeRDP_NSCodec`, `FreeRDP_GfxH264`, `FreeRDP_GfxAVC444` | `FALSE` | No surface bits codecs; no AVC in the pipeline |
+| `FreeRDP_ColorDepth` | `16`; `32` for the pipeline | Matches the RGB565 surface. The pipeline's surfaces are 32 bpp and GNOME requires it. |
+| `FreeRDP_SynchronousDynamicChannels` | `TRUE` | `drdynvc` is handled on the connection thread rather than a thread of its own, so only one thread paints ([T18](pipeline-3ds.md#what-the-pipeline-path-offers)) |
+| `FreeRDP_ThreadingFlags` | `THREADING_FLAGS_DISABLE_THREADS` | No decoder thread pools |
 | `FreeRDP_NlaSecurity` = `TRUE`; `FreeRDP_TlsSecurity`, `FreeRDP_RdpSecurity` = `FALSE` | — | No silent downgrade from NLA during the go/no-go experiments. |
 | `FreeRDP_ConfigPath` | `/3ds/3ds-rdp` (no `sdmc:` prefix) | The certificate store (`server/<host>_<port>.pem`) would otherwise be derived from `HOME`/XDG. WinPR's `PathMakePath` only accepts paths starting with `/`; libctru resolves those against sdmc ([T04](winpr-3ds.md#limitations-and-missing-apis)). |
 
@@ -197,7 +200,7 @@ Portable C that should build unchanged: `utils` (streams, collections, ASN.1, wl
 
 These are not built or linked in this profile.
 
-- **Channels:** All of `channels/*`: clipboard, rdpdr (drive, printer, serial, parallel, smartcard), rdpsnd/audin, rdpgfx, disp, rdpei, geometry/video, rail, tsmf, urbdrc, rdpecam, encomsp, remdesk and ainput.
+- **Channels:** All of `channels/*` except the client sides of `drdynvc` and `rdpgfx` (T18): clipboard, rdpdr (drive, printer, serial, parallel, smartcard), rdpsnd/audin, disp, rdpei, geometry/video, rail, tsmf, urbdrc, rdpecam, encomsp, remdesk, ainput and the rest.
 - **Server side:** The server library interface, sample server, shadow server and proxy.
 - **Other clients and tooling:** The X11, Wayland (uwac), SDL, Windows, macOS, iOS and Android clients, rdtk, WinPR tools (makecert, hash), tests, fuzzers, benchmarks and manpages.
 - **Codecs:** FFmpeg (audio/video/swscale), OpenH264, MediaFoundation and MediaCodec, AV1 (aom, dav1d), libyuv, JPEG, cairo, OpenCL and SIMD (SSE/AVX/NEON).
@@ -205,7 +208,7 @@ These are not built or linked in this profile.
 - **Authentication:** Kerberos (MIT/Heimdal), Azure AD (and JSON), PCSC and PKCS#11 smart cards, the SSO MIB and native SSPI.
 - **System libraries:** CUPS, FUSE, uriparser, ICU, systemd/journald, libunwind and execinfo.
 
-Optional channels for later tasks (clipboard in T15, rdpgfx/AVC420 in T16) go back on one at a time with `CHANNEL_<NAME>=ON`. Each one needs its own size and memory measurement.
+Optional channels for later tasks (clipboard in T15) go back on one at a time with `CHANNEL_<NAME>=ON`. Each one needs its own size and memory measurement. `drdynvc` and `rdpgfx` came back for T18 ([pipeline-3ds.md](pipeline-3ds.md)).
 
 ## Verification performed
 
