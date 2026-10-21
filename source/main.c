@@ -8,6 +8,7 @@
 #include "platform/net.h"
 #include "platform/platform.h"
 #include "rdp/rdp.h"
+#include "rdp/trust.h"
 #include "ui/ui.h"
 
 /* The Homebrew Launcher passes the .3dsx path; its size goes in the T05 record. */
@@ -33,8 +34,9 @@ int main(int argc, char **argv)
 	log_binary(argc, argv);
 	net_init();
 	net_harness_init();
-	net_harness_draw();
+	rdp_trust_init();
 	ui_init();
+	net_harness_draw();
 
 	while (platform_running()) {
 		u32 down;
@@ -53,12 +55,16 @@ int main(int argc, char **argv)
 				net_harness_draw();
 			}
 		} else if (down & KEY_SELECT) {
-			rdp_probe_start(net_harness_host(), net_harness_port(), net_harness_timeout_ms());
+			rdp_probe_start(ui_profile(), net_harness_timeout_ms());
 		} else {
 			net_harness_update(down, platform_keys_held());
 		}
 
 		ui_update(down, platform_keys_held());
+		/* Connect on the Hosts tab (T13). */
+		if (ui_connect_requested() && !rdp_probe_active()) {
+			rdp_probe_start(ui_profile(), net_harness_timeout_ms());
+		}
 		diag_pump();
 		platform_end_frame();
 	}

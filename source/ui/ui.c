@@ -1,8 +1,8 @@
 /*
- * The lower screen (T12, T11): a tab bar along the top, then the Keys tab
- * (ui_keyboard.c, the default), the Pad and Touch tabs (ui_pointer.c) or
- * the Logs tab (the session panel and the diag log, printed by the
- * platform consoles).
+ * The lower screen (T12, T11, T13): a tab bar along the top, then the Keys
+ * tab (ui_keyboard.c), the Pad and Touch tabs (ui_pointer.c), the Logs tab
+ * (the session panel and the diag log, printed by the platform consoles)
+ * or the Hosts tab (ui_hosts.c, the connection profiles, shown at start).
  *
  * The tab bar takes the console rows above the panel (PLATFORM_TAB_ROWS),
  * so the consoles never print over it. While another tab than Logs is
@@ -15,11 +15,13 @@
 #include "platform/platform.h"
 #include "ui/ui.h"
 #include "ui_draw.h"
+#include "ui_hosts.h"
 #include "ui_keyboard.h"
 #include "ui_pointer.h"
 
 #define TAB_H (PLATFORM_TAB_ROWS * UI_CHAR_H)
-#define TAB_W 56
+/* Five tabs leave room for "no desktop" or the modifiers' initials beside them. */
+#define TAB_W 47
 
 #define COLOR_BAR UI_RGB(0, 0, 0)
 #define COLOR_TAB UI_RGB(40, 40, 40)
@@ -36,15 +38,17 @@ typedef enum {
 	TAB_TRACKPAD,
 	TAB_TOUCH,
 	TAB_LOGS,
+	TAB_HOSTS,
 	TAB_COUNT,
 } tab;
 
-static const char *const s_tab_names[TAB_COUNT] = { "Keys", "Pad", "Touch", "Logs" };
+static const char *const s_tab_names[TAB_COUNT] = { "Keys", "Pad", "Touch", "Logs", "Hosts" };
 
 static bool s_ready;
 static tab s_tab;
 static u32 s_drawn_keyboard;
 static u32 s_drawn_pointer;
+static u32 s_drawn_hosts;
 
 static bool pointer_tab(tab t)
 {
@@ -110,9 +114,12 @@ void ui_redraw(void)
 		keyboard_draw(fb, TAB_H);
 	} else if (pointer_tab(s_tab)) {
 		pointer_draw(fb, TAB_H, pointer_tab_mode(s_tab));
+	} else if (s_tab == TAB_HOSTS) {
+		hosts_draw(fb, TAB_H);
 	}
 	s_drawn_keyboard = keyboard_generation();
 	s_drawn_pointer = pointer_generation();
+	s_drawn_hosts = hosts_generation();
 }
 
 static void select_tab(tab next)
@@ -134,12 +141,14 @@ static void select_tab(tab next)
 
 void ui_init(void)
 {
+	/* The profiles are needed even without the screen: SELECT connects to the selected one. */
+	hosts_init();
 	if (platform_bottom_framebuffer() == NULL) {
 		diag_logf("ui: bottom framebuffer not 320x240 RGB565: no keyboard");
 		return;
 	}
 	s_ready = true;
-	s_tab = TAB_KEYBOARD;
+	s_tab = TAB_HOSTS;
 	platform_bottom_console_hidden(true);
 	ui_redraw();
 }
@@ -163,6 +172,8 @@ void ui_update(u32 down, u32 held)
 			keyboard_touch_start(touch.px, touch.py, TAB_H, now);
 		} else if (pointer_tab(s_tab)) {
 			pointer_touch_start(pointer_tab_mode(s_tab), touch.px, touch.py, TAB_H, now);
+		} else if (s_tab == TAB_HOSTS) {
+			hosts_touch(touch.px, touch.py, TAB_H);
 		}
 	} else if (held & KEY_TOUCH) {
 		hidTouchRead(&touch);
@@ -174,7 +185,8 @@ void ui_update(u32 down, u32 held)
 		pointer_touch_end(now);
 	}
 
-	if (keyboard_generation() != s_drawn_keyboard || pointer_generation() != s_drawn_pointer) {
+	if (keyboard_generation() != s_drawn_keyboard || pointer_generation() != s_drawn_pointer ||
+		(s_tab == TAB_HOSTS && hosts_generation() != s_drawn_hosts)) {
 		ui_redraw();
 	}
 }
@@ -183,6 +195,10 @@ void ui_input_enable(bool enabled)
 {
 	keyboard_enable(enabled);
 	pointer_enable(enabled);
+	/* The desktop is shown: the profiles cannot be used now, the keyboard can. */
+	if (enabled && s_ready && s_tab == TAB_HOSTS) {
+		select_tab(TAB_KEYBOARD);
+	}
 }
 
 void ui_touch_mirror(const u16 *viewport, const rdp_rect *rects, size_t count)
