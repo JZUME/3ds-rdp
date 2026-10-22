@@ -181,6 +181,11 @@ SwkbdButton swkbdInputText(SwkbdState *swkbd, char *buf, size_t bufsize)
 	return SWKBD_BUTTON_NONE;
 }
 
+bool diag_file_logging(void)
+{
+	return false;
+}
+
 u64 diag_now_ms(void)
 {
 	return t_ms;

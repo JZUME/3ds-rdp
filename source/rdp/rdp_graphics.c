@@ -36,10 +36,6 @@
 /* Cached pointer shapes; the host may lower it. Windows asks for 25. */
 #define RDP_POINTER_CACHE 25
 
-#define SNAPSHOT_DESKTOP DIAG_DIR "/desktop.bmp"
-#define SNAPSHOT_VIEWPORT DIAG_DIR "/viewport.bmp"
-#define SNAPSHOT_POINTER DIAG_DIR "/pointer.bmp"
-
 /* How often the connection thread logs its profile during a session. */
 #define PERF_LOG_MS 10000
 
@@ -183,6 +179,10 @@ void rdp_request_snapshot(void)
 		return;
 	}
 
+	/* A diagnostic: nothing from the remote desktop is written with logging off (T20). */
+	if (!diag_file_logging()) {
+		return;
+	}
 	lock();
 	if (s_status.active) {
 		s_snapshot_requested = true;
@@ -1281,7 +1281,8 @@ static bool write_pointer(const char *path)
 	return fclose(file) == 0 && ok;
 }
 
-static void snapshot(rdpContext *context, const char *why)
+/* On request only (T20): never at session end, which would leave the desktop on the SD card. */
+static void snapshot(rdpContext *context)
 {
 	const rdpGdi *gdi = context->gdi;
 	u64 start = diag_now_ms();
@@ -1294,25 +1295,28 @@ static void snapshot(rdpContext *context, const char *why)
 		return;
 	}
 
-	desktop = write_rgb565(SNAPSHOT_DESKTOP, gdi->primary_buffer, gdi->stride, (u32)gdi->width, (u32)gdi->height);
-	viewport = write_rgb565(SNAPSHOT_VIEWPORT, (const BYTE *)s_viewport, RDP_VIEWPORT_WIDTH * sizeof(u16),
+	desktop = write_rgb565(DIAG_SNAPSHOT_DESKTOP, gdi->primary_buffer, gdi->stride, (u32)gdi->width, (u32)gdi->height);
+	viewport = write_rgb565(DIAG_SNAPSHOT_VIEWPORT, (const BYTE *)s_viewport, RDP_VIEWPORT_WIDTH * sizeof(u16),
 		RDP_VIEWPORT_WIDTH, RDP_VIEWPORT_HEIGHT);
 	if (s_pointer_width > 0) {
-		pointer = write_pointer(SNAPSHOT_POINTER);
+		pointer = write_pointer(DIAG_SNAPSHOT_POINTER);
+	} else {
+		/* Not one from an earlier snapshot, with another cursor. */
+		remove(DIAG_SNAPSHOT_POINTER);
 	}
 	ms = since(start);
 
 	lock();
 	if (desktop && viewport) {
 		s_status.snapshots++;
-		snprintf(s_status.snapshot_note, sizeof(s_status.snapshot_note), "saved %s, %lu ms", why, (unsigned long)ms);
+		snprintf(s_status.snapshot_note, sizeof(s_status.snapshot_note), "saved desktop.bmp to the SD card");
 	} else {
 		snprintf(s_status.snapshot_note, sizeof(s_status.snapshot_note), "snapshot FAILED (SD card?)");
 	}
 	unlock();
 
-	diag_stage("snapshot", desktop && viewport, ms, "%s: desktop.bmp %ldx%ld %s, viewport.bmp %s, pointer.bmp %s",
-		why, (long)gdi->width, (long)gdi->height, desktop ? "ok" : "FAIL", viewport ? "ok" : "FAIL",
+	diag_stage("snapshot", desktop && viewport, ms, "on request: desktop.bmp %ldx%ld %s, viewport.bmp %s, pointer.bmp %s",
+		(long)gdi->width, (long)gdi->height, desktop ? "ok" : "FAIL", viewport ? "ok" : "FAIL",
 		s_pointer_width == 0 ? "none" : (pointer ? "ok" : "FAIL"));
 }
 
@@ -1365,7 +1369,7 @@ void rdp_graphics_poll(rdpContext *context)
 	unlock();
 
 	if (requested) {
-		snapshot(context, "on request");
+		snapshot(context);
 		lock();
 		s_status.snapshot_pending = false;
 		unlock();
@@ -1386,9 +1390,6 @@ void rdp_graphics_finish(rdpContext *context)
 		return;
 	}
 
-	if (st.frames > 0) {
-		snapshot(context, "at session end");
-	}
 	log_update_types(context->update);
 	diag_logf("rdp gfx: %lux%lu %u bpp %s; %lu updates (%lu in viewport), first %lu ms after activation",
 		(unsigned long)st.width, (unsigned long)st.height, st.color_depth,

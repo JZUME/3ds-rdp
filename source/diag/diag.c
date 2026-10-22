@@ -136,8 +136,33 @@ static void close_file(const char *why)
 	s_log = NULL;
 }
 
+/*
+ * Delete the snapshots (T20), logging which went. Takes the lock through
+ * diag_logf(), so the caller must not hold it.
+ */
+static void remove_snapshots(const char *why)
+{
+	static const char *const paths[] = { DIAG_SNAPSHOT_DESKTOP, DIAG_SNAPSHOT_VIEWPORT, DIAG_SNAPSHOT_POINTER };
+	static const char *const names[] = { "desktop.bmp", "viewport.bmp", "pointer.bmp" };
+	char removed[48] = "";
+	size_t used = 0;
+
+	for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
+		if (remove(paths[i]) == 0 && used < sizeof(removed)) {
+			int n = snprintf(removed + used, sizeof(removed) - used, "%s%s", used ? ", " : "", names[i]);
+
+			used += n > 0 ? (size_t)n : 0;
+		}
+	}
+	if (used != 0) {
+		diag_logf("snapshots deleted %s: %s", why, removed);
+	}
+}
+
 bool diag_init(void)
 {
+	bool ok;
+
 	s_start_ms = diag_now_ms();
 
 	/* The profiles and settings live here too, whether or not there is a log. */
@@ -145,7 +170,10 @@ bool diag_init(void)
 	mkdir(DIAG_DIR, 0777);
 	s_ready = true;
 
-	return !s_to_file || open_file();
+	ok = !s_to_file || open_file();
+	/* Older builds wrote one at every session end, logging or not. */
+	remove_snapshots("at start");
+	return ok;
 }
 
 void diag_exit(void)
@@ -161,6 +189,10 @@ bool diag_set_file_logging(bool on)
 	if (!s_ready) {
 		s_to_file = on;
 		return true;
+	}
+	if (!on) {
+		/* While the log is still open, so it says what went. */
+		remove_snapshots("with the log turned off");
 	}
 	diag_lock();
 	s_to_file = on;

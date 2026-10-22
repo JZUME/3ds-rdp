@@ -1252,7 +1252,7 @@ void rdp_view_panel(const rdp_status *st, bool force)
 		panel_row(8, "Pad move A/B click L/R wheel D-pad keys");
 		panel_row(9, "X type Y zoom SELECT status START end");
 	} else {
-		panel_row(8, "SELECT desktop  Y snapshot");
+		panel_row(8, "SELECT desktop%s", diag_file_logging() ? "  Y snapshot" : "");
 		panel_row(9, "B or START disconnect");
 	}
 }

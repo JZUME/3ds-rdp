@@ -37,7 +37,7 @@ void rdp_graphics_reconnected(rdpContext *context);
 /* Session loop, between updates: write a requested snapshot. */
 void rdp_graphics_poll(rdpContext *context);
 
-/* Session over, before freerdp_disconnect(): last snapshot and the update counts. */
+/* Session over, before freerdp_disconnect(): the update counts. Writes no snapshot (T20). */
 void rdp_graphics_finish(rdpContext *context);
 
 /* Any thread. */
