@@ -7,11 +7,11 @@
  * (rdp_view.c); SELECT switches to the status screen with the negotiated
  * graphics and the updates received. START (or B on the status screen)
  * disconnects. On the desktop Y switches between fit and one to one zoom
- * (T10); on the status screen Y saves a snapshot of the surface and X
- * chooses how the desktop is drawn (T09). A summary with timings and heap
- * figures goes to diag; the password never does. Once the connection has
- * ended, the screen says why in plain words (T13); A connects to the same
- * profile again and B closes.
+ * (T10); on the status screen Y saves a snapshot of the surface (with
+ * Logging on only, T20) and X chooses how the desktop is drawn (T09). A
+ * summary with timings and heap figures goes to diag; the password never
+ * does. Once the connection has ended, the screen says why in plain words
+ * (T13); A connects to the same profile again and B closes.
  *
  * T19: with Passwords on (Settings), a profile's saved password is used
  * without the keyboard, and the password prompt offers Remember: the
@@ -368,7 +368,9 @@ static void draw_stages(const rdp_status *st)
 	if (!gfx->active) {
 		row(ROW_LAST, "%s", st->connected ? "B disconnect" : "B abort");
 	} else {
-		row(ROW_LAST, "B end  Y snap  SELECT desktop  X render %s", rdp_view_render_name(rdp_view_render()));
+		/* Y snapshots only with logging on (T20). */
+		row(ROW_LAST, "B end  %sSELECT desktop  X render %s", diag_file_logging() ? "Y snap  " : "",
+			rdp_view_render_name(rdp_view_render()));
 	}
 }
 

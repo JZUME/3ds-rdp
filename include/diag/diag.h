@@ -23,6 +23,16 @@
 #define DIAG_LOG_PATH DIAG_DIR "/diag.log"
 #endif
 
+/*
+ * Snapshots of the remote desktop (T07, T09): a diagnostic, written only
+ * when Y is pressed on the status screen with file logging on. They hold
+ * whatever the remote screen showed, unencrypted, so diag_init() and
+ * turning file logging off delete them (T20).
+ */
+#define DIAG_SNAPSHOT_DESKTOP DIAG_DIR "/desktop.bmp"
+#define DIAG_SNAPSHOT_VIEWPORT DIAG_DIR "/viewport.bmp"
+#define DIAG_SNAPSHOT_POINTER DIAG_DIR "/pointer.bmp"
+
 typedef struct {
 	u32 heap_used;   /* bytes allocated from the newlib heap */
 	u32 heap_peak;   /* highest heap_used seen this session */
@@ -31,14 +41,18 @@ typedef struct {
 	u32 heap_limit;  /* the most the heap can take: smaller on an Old 3DS (T14) */
 } diag_mem;
 
-/* False if the log file should be written and could not be opened. */
+/*
+ * False if the log file should be written and could not be opened. Deletes
+ * any snapshot left on the SD card, by this build or an earlier one.
+ */
 bool diag_init(void);
 void diag_exit(void);
 
 /*
  * Write lines to DIAG_LOG_PATH as well as the screen (on unless turned off).
  * Before diag_init() it only decides whether diag_init() opens the file;
- * after, it opens or closes it. False if the file could not be opened.
+ * after, it opens or closes it, and turning it off deletes the snapshots.
+ * False if the file could not be opened.
  */
 bool diag_set_file_logging(bool on);
 /* The log file is open. */

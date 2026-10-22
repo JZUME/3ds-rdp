@@ -78,15 +78,22 @@ rdp gfx: 57 rects, 0 outside the surface; 0 pointer shapes, 0 not decoded
 
 ## Snapshots
 
-**Y** during a session asks the connection thread to write, between two updates:
+Snapshots are a diagnostic, not a feature ([T20](https://github.com/soup-bowl/3ds-rdp/issues/47)). With **Logging** on (Settings tab), **Y** on the status screen asks the connection thread to write, between two updates:
 
 | File (`sdmc:/3ds/3ds-rdp/`) | Content |
 | --- | --- |
 | `desktop.bmp` | The whole surface at the negotiated size, 16 bpp RGB565 BMP (`BI_BITFIELDS`) |
 | `viewport.bmp` | The 400 × 240 viewport buffer, same format |
-| `pointer.bmp` | The current pointer shape over mid grey, 24 bpp; only if a shape is set |
+| `pointer.bmp` | The current pointer shape over mid grey, 24 bpp; only if a shape is set (otherwise an older one is deleted) |
 
-The same set is written automatically when a session that received an update ends (by **B** or by the host), so every run leaves the last frame on the SD card. Each write is logged with its time. The files are overwritten each time. The writes go through one 64 KiB stdio buffer: with newlib's default 1 KiB buffer a snapshot of two 400 × 240 files took about 3.7 s on a New 3DS ([run 1](#hardware-results)), all of it blocking the session. They are the client's own decoded RDP output, not a screenshot taken on the host, so they are the evidence T07 asks for. They contain whatever was on the remote desktop, so treat them like the screen itself.
+**They hold whatever the remote screen showed, unencrypted:** an open email, a document, a password manager. Anyone who reads the SD card can see them. So nothing is written unasked:
+
+- **No snapshot at session end.** Builds before T20 wrote the set whenever a session that had received an update ended, whatever Logging said; that also held session end up by the time of the write (0.9 s at 1200 × 720).
+- **Logging off:** **Y** on the status screen does nothing and its hint is not shown.
+- **Logging on:** the status line says `saved desktop.bmp to the SD card` (or `snapshot FAILED (SD card?)`), and `diag.log` has a `snapshot` stage line with its time.
+- **Cleanup:** every start of the app, and turning Logging off, deletes `desktop.bmp`, `viewport.bmp` and `pointer.bmp`, including ones left by earlier builds; the log says which (`snapshots deleted at start: …`). Copy them off before starting the app again.
+
+The files are overwritten each time. The writes go through one 64 KiB stdio buffer: with newlib's default 1 KiB buffer a snapshot of two 400 × 240 files took about 3.7 s on a New 3DS ([run 1](#hardware-results)), all of it blocking the session. They are the client's own decoded RDP output, not a screenshot taken on the host, so they are the evidence T07 asks for. They contain whatever was on the remote desktop, so treat them like the screen itself.
 
 ## Screen and controls
 
@@ -100,7 +107,7 @@ During a session the probe screen shows, in addition to the T06 lines:
 | `result` | `ACTIVE in <connect> ms, 1st update +<ms>`, or `no update yet` |
 | `upd` | Updates painted, bitmap updates, primary orders, pointer shapes; `ERR` if any rectangle fell outside the surface, any surface bits arrived or a pointer shape was not decoded |
 | note | The last snapshot's result |
-| footer | `B disconnect   Y snapshot` |
+| footer | `B disconnect   Y snapshot` (**Y** only with Logging on, T20) |
 
 The summary in `diag.log` adds the asked and negotiated size, the viewport, the first-update time after activation and from the start (without user waits), and the buffer-error counts.
 
@@ -130,7 +137,7 @@ FreeRDP's shadow server is not Windows: it sends only bitmap updates, at its own
 1. Build with `scripts/freerdp-3ds-build.sh` (or download the `freerdp-3ds` CI artifact) and copy `3ds-rdp.3dsx` to `sdmc:/3ds/`.
 2. Use the stock Windows host from T06, with NLA required and no other Remote Desktop setting changed. Record the edition and build (`winver`). The client sends no input until T08, and the host's own mouse and keyboard do not reach the RDP session (the console shows the lock screen while it is connected). So updates during the session can only come from something that changes by itself. Before connecting, sign in at the host as the same user and leave something like that open: Task Manager on the **Performance** tab (its graphs redraw every second) or a page with a running clock. A Windows client hands that session over to the RDP connection, so it stays running.
 3. Set the host with **X**. Check that the harness shows `SELECT RDP probe  400x240`. Press **SELECT**, enter the user name and password, accept the certificate.
-4. Expected: `session` with `result ACTIVE in … ms, 1st update +… ms`, `gfx 400x240 16bpp classic, asked 400x240` (or the size and depth the host chose), and the `upd` counts rising as the open window redraws. Press **Y** and wait for `saved on request`. Press **B** after about 30 s, then **A** to close.
+4. Expected: `session` with `result ACTIVE in … ms, 1st update +… ms`, `gfx 400x240 16bpp classic, asked 400x240` (or the size and depth the host chose), and the `upd` counts rising as the open window redraws. With Logging on, press **Y** and wait for `saved desktop.bmp to the SD card`. Press **B** after about 30 s, then **A** to close.
 5. If the host does not accept 400 × 240 (the connection fails in `session`, or `gfx` shows a different size), press **→** to step up and repeat step 3 for each size until one works. Record each result.
 6. Repeat step 3 at 400 × 240 (or the smallest working size) four more times, ending each with **B**. Then once at 800 × 480, to compare memory and timings.
 7. Exit with **START** and copy `diag.log`, `rdp-wlog.log`, `desktop.bmp`, `viewport.bmp` and `pointer.bmp` from `sdmc:/3ds/3ds-rdp/`. Check that the BMPs show the real Windows desktop, and that the password is in neither log. Record the results below.

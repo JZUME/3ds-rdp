@@ -154,7 +154,7 @@ X type Y snap SELECT status START end
 
 `ERR` appears on the second row if any rectangle fell outside the surface, any surface bits or undecodable pointer arrived, or an input event was refused or dropped.
 
-**Status** (**SELECT** during a session): the T07 probe screen. **B** or **START** disconnects, **Y** snapshots, **SELECT** goes back to the desktop. When the session ends the status screen comes back with the result; **A**, **B** or **START** closes it.
+**Status** (**SELECT** during a session): the T07 probe screen. **B** or **START** disconnects, **Y** snapshots (with Logging on only: [T20](graphics-3ds.md#snapshots)), **SELECT** goes back to the desktop. When the session ends the status screen comes back with the result; **A**, **B** or **START** closes it.
 
 ## Desktop loopback check
 
