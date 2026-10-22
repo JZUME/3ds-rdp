@@ -4,14 +4,16 @@
  *
  *   CPU        268 MHz      804 MHz + L2 on a New 3DS
  *   Desktop    400x240      for profiles whose size is "default"
- *   Logging    Off          diag.log and rdp-wlog.log on the SD card
+ *   Logging    Off          diag.log and rdp-wlog.log on the SD card;
+ *                           turning it off deletes them (T21)
  *   Passwords  Off          saved passwords, encrypted (T19)
  *   Help       Show         version, model, screens and libraries
  *
  * Help replaces the rows until the screen is touched again. Passwords
  * needs a second touch either way: turning it on first says what the
  * encryption does and does not protect against, and turning it off
- * deletes every saved password.
+ * deletes every saved password. Turning Logging off needs one too: it
+ * deletes the logs from the SD card (T21).
  */
 #include <stdio.h>
 #include <string.h>
@@ -69,8 +71,11 @@ static size_t s_skipped;
 static bool s_help;
 static u32 s_generation;
 static char s_note[41];
-/* Passwords was touched once: the second touch turns it on or off. */
-static bool s_confirm;
+/*
+ * The row touched once that waits for a second touch (Passwords either way,
+ * Logging to turn it off), or ROW_COUNT.
+ */
+static row s_confirm = ROW_COUNT;
 
 /* What turning Passwords on means, shown until the second touch (T19's threat model). */
 static const char *const s_password_warning[] = {
@@ -79,6 +84,15 @@ static const char *const s_password_warning[] = {
 	"copied; NOT from anyone who has this",
 	"3DS or other homebrew on it.",
 	"Touch Passwords again to turn it on.",
+};
+
+/* What the logs hold and that turning Logging off deletes them (T21). */
+static const char *const s_logging_warning[] = {
+	"The logs hold host names, user names",
+	"and certificate details, never",
+	"passwords. Turning Logging off",
+	"deletes them from the SD card.",
+	"Touch Logging again to turn it off.",
 };
 
 static void changed(void)
@@ -160,12 +174,12 @@ static void value_text(row r, char *out, size_t size)
 		snprintf(out, size, "%s", profile_size_text(s_settings.width, s_settings.height));
 		break;
 	case ROW_LOGGING:
-		snprintf(out, size, "%s", s_settings.logging ? "On" : "Off");
+		snprintf(out, size, "%s", s_confirm == ROW_LOGGING ? "Off and delete?" : (s_settings.logging ? "On" : "Off"));
 		break;
 	case ROW_PASSWORDS:
 		if (!passwords_supported()) {
 			snprintf(out, size, "Not in this build");
-		} else if (s_confirm) {
+		} else if (s_confirm == ROW_PASSWORDS) {
 			snprintf(out, size, "%s", passwords_enabled() ? "Delete all?" : "Turn on?");
 		} else {
 			snprintf(out, size, "%s", passwords_enabled() ? "On" : "Off");
@@ -212,6 +226,8 @@ static void draw_help(u16 *fb, int top)
 #endif
 	y += HELP_LINE_H / 2;
 	HELP_LINE(COLOR_TEXT, "Log      %s", diag_file_logging() ? DIAG_LOG_PATH : "off (screen only)");
+	HELP_LINE(COLOR_DIM, " hosts, user names, certificates;");
+	HELP_LINE(COLOR_DIM, " never passwords. Off deletes it.");
 	HELP_LINE(COLOR_TEXT, "Settings %s", SETTINGS_PATH);
 	HELP_LINE(COLOR_TEXT, "Passwords %s", passwords_enabled() ? "saved, encrypted" : "never saved");
 #undef HELP_LINE
@@ -232,7 +248,7 @@ void settings_draw(u16 *fb, int top)
 	for (int r = 0; r < ROW_COUNT; r++) {
 		int y0, y1;
 		bool usable = (r != ROW_CPU || platform_is_new_3ds()) && (r != ROW_PASSWORDS || passwords_supported());
-		u16 color = r == ROW_HELP ? COLOR_HELP : (r == ROW_PASSWORDS && s_confirm ? COLOR_CONFIRM : COLOR_BUTTON);
+		u16 color = r == ROW_HELP ? COLOR_HELP : ((row)r == s_confirm ? COLOR_CONFIRM : COLOR_BUTTON);
 
 		row_rect((row)r, top, &y0, &y1);
 		ui_text(fb, LABEL_X, y0 + (ROW_H - UI_CHAR_H) / 2, BUTTON_X0, s_row_names[r], COLOR_TEXT);
@@ -240,10 +256,17 @@ void settings_draw(u16 *fb, int top)
 		ui_fill(fb, BUTTON_X0, y0, BUTTON_X1, y1, usable ? color : COLOR_BACK);
 		ui_text_centred(fb, BUTTON_X0, y0, BUTTON_X1, y1, text, usable ? COLOR_TEXT : COLOR_OFF);
 	}
-	if (s_confirm && !passwords_enabled()) {
+	if (s_confirm == ROW_PASSWORDS && !passwords_enabled()) {
 		for (size_t i = 0; i < sizeof(s_password_warning) / sizeof(s_password_warning[0]); i++) {
 			ui_text(fb, LABEL_X, top + NOTE_Y + (int)i * NOTE_LINE_H, UI_W, s_password_warning[i],
 				i == 2 ? COLOR_WARN : COLOR_TEXT);
+		}
+		return;
+	}
+	if (s_confirm == ROW_LOGGING) {
+		for (size_t i = 0; i < sizeof(s_logging_warning) / sizeof(s_logging_warning[0]); i++) {
+			ui_text(fb, LABEL_X, top + NOTE_Y + (int)i * NOTE_LINE_H, UI_W, s_logging_warning[i],
+				i == 3 ? COLOR_WARN : COLOR_TEXT);
 		}
 		return;
 	}
@@ -267,12 +290,22 @@ static void toggle_passwords(void)
 	diag_logf("settings: passwords %s", on ? "on" : "off");
 }
 
+/* The second touch on Logging off: close both logs, then delete them. */
+static void logging_off(void)
+{
+	/* Logged before the file closes, so the file shows it was turned off. */
+	diag_logf("settings: log to SD card off");
+	rdp_log_release();
+	s_settings.logging = false;
+	note(diag_set_file_logging(false) ? "Logs deleted from the SD card" : "Could not delete the logs: SD card?");
+}
+
 static void press(row r)
 {
-	bool confirmed = s_confirm;
+	bool confirmed = s_confirm == r;
 
 	s_note[0] = '\0';
-	s_confirm = false;
+	s_confirm = ROW_COUNT;
 	changed();
 
 	switch (r) {
@@ -292,16 +325,20 @@ static void press(row r)
 		diag_logf("settings: desktop %s", profile_size_text(s_settings.width, s_settings.height));
 		break;
 	case ROW_LOGGING:
-		s_settings.logging = !s_settings.logging;
-		/* Logged either side of the file, so the file shows it was turned on or off. */
 		if (!s_settings.logging) {
-			diag_logf("settings: log to SD card off");
-		}
-		if (!diag_set_file_logging(s_settings.logging)) {
-			note("Could not open the log on the SD card");
-		}
-		if (s_settings.logging) {
+			s_settings.logging = true;
+			if (!diag_set_file_logging(true)) {
+				note("Could not open the log on the SD card");
+			} else {
+				note("Log: hosts, user names; no passwords");
+			}
+			/* Logged after the file opens, so the file shows it was turned on. */
 			diag_logf("settings: log to SD card on");
+		} else if (!confirmed) {
+			s_confirm = ROW_LOGGING;
+			return;
+		} else {
+			logging_off();
 		}
 		break;
 	case ROW_PASSWORDS:
@@ -310,7 +347,7 @@ static void press(row r)
 			return;
 		}
 		if (!confirmed) {
-			s_confirm = true;
+			s_confirm = ROW_PASSWORDS;
 			if (passwords_enabled()) {
 				note("Touch again to delete them all");
 			}
@@ -347,9 +384,9 @@ void settings_touch(int x, int y, int top)
 			}
 		}
 	}
-	/* Anywhere else cancels the second touch Passwords waits for. */
-	if (s_confirm) {
-		s_confirm = false;
+	/* Anywhere else cancels the second touch Passwords or Logging waits for. */
+	if (s_confirm != ROW_COUNT) {
+		s_confirm = ROW_COUNT;
 		s_note[0] = '\0';
 		changed();
 	}
@@ -357,9 +394,9 @@ void settings_touch(int x, int y, int top)
 
 void settings_leave(void)
 {
-	if (s_help || s_confirm || s_note[0] != '\0') {
+	if (s_help || s_confirm != ROW_COUNT || s_note[0] != '\0') {
 		s_help = false;
-		s_confirm = false;
+		s_confirm = ROW_COUNT;
 		s_note[0] = '\0';
 		changed();
 	}
