@@ -177,9 +177,7 @@ static void value_text(row r, char *out, size_t size)
 		snprintf(out, size, "%s", s_confirm == ROW_LOGGING ? "Off and delete?" : (s_settings.logging ? "On" : "Off"));
 		break;
 	case ROW_PASSWORDS:
-		if (!passwords_supported()) {
-			snprintf(out, size, "Not in this build");
-		} else if (s_confirm == ROW_PASSWORDS) {
+		if (s_confirm == ROW_PASSWORDS) {
 			snprintf(out, size, "%s", passwords_enabled() ? "Delete all?" : "Turn on?");
 		} else {
 			snprintf(out, size, "%s", passwords_enabled() ? "On" : "Off");
@@ -247,7 +245,7 @@ void settings_draw(u16 *fb, int top)
 
 	for (int r = 0; r < ROW_COUNT; r++) {
 		int y0, y1;
-		bool usable = (r != ROW_CPU || platform_is_new_3ds()) && (r != ROW_PASSWORDS || passwords_supported());
+		bool usable = (r != ROW_CPU || platform_is_new_3ds());
 		u16 color = r == ROW_HELP ? COLOR_HELP : ((row)r == s_confirm ? COLOR_CONFIRM : COLOR_BUTTON);
 
 		row_rect((row)r, top, &y0, &y1);
@@ -342,10 +340,6 @@ static void press(row r)
 		}
 		break;
 	case ROW_PASSWORDS:
-		if (!passwords_supported()) {
-			note("Needs the FreeRDP build");
-			return;
-		}
 		if (!confirmed) {
 			s_confirm = ROW_PASSWORDS;
 			if (passwords_enabled()) {

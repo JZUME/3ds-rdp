@@ -50,7 +50,7 @@ source /etc/profile.d/devkit-env.sh
 
 If you don't want to install the toolchain locally, the repo also ships a [devcontainer](.devcontainer/devcontainer.json) for GitHub Codespaces.
 
-Build the full client, with FreeRDP:
+Build the client, with FreeRDP:
 
 ```sh
 ./scripts/freerdp-3ds-build.sh              # builds 3ds-rdp.3dsx
@@ -59,7 +59,9 @@ BUILD_CIA=1 ./scripts/freerdp-3ds-build.sh  # also builds 3ds-rdp.cia
 
 The script fetches the pinned FreeRDP, WinPR and OpenSSL sources and applies the patches in `ports/`. To build the `.cia`, first run `./scripts/cia-tools.sh` once to install `makerom` and `bannertool`.
 
-Running plain `make` builds the app shell without FreeRDP, so it can't connect. Run `make clean` before switching between the two builds.
+The app is only built this way: a plain `make` stops and points to the script.
+
+On GitHub, the **3DS FreeRDP cross-build** workflow uploads both as the `freerdp-3ds` artifact, and each release has them attached.
 
 More detail on the port, the controls and the hardware test procedures is in [docs/](docs/).
 
