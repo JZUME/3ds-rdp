@@ -251,6 +251,46 @@ Windows took 123 ms for X.224 against GNOME's 36 ms, and both TLS handshakes too
 
 **T05 is met on hardware:** a New 3DS reaches TLS negotiation and the NLA credential request on stock Windows and GNOME hosts, with binary size, peak heap and failure stage recorded. Credentials are T06.
 
+## CIA access control (T24)
+
+[`cia/3ds-rdp.rsf`](../cia/3ds-rdp.rsf) started as the generic homebrew template, which grants nearly every system call and service. The app parses data from a network host through FreeRDP, OpenSSL and the codecs, so a memory-safety bug anywhere in that stack runs with whatever the title is allowed. The RSF now grants only what the app, WinPR and libctru call; each entry has a comment there naming its user. This applies to the `.cia` only: the `.3dsx` runs with the Homebrew Launcher's permissions.
+
+The list comes from the app and WinPR port sources and from libctru's own calls behind them (srv, APT, GSP, HID, FS, the allocators, threads and synchronization, the swkbd applet, `osSetSpeedupEnable`). FreeRDP and OpenSSL make no system or service calls of their own; they go through newlib, WinPR and the socket layer.
+
+| Kind | Granted |
+| --- | --- |
+| System calls (26) | `ControlMemory`, `QueryMemory`, `ExitProcess`, `CreateThread`, `ExitThread`, `SleepThread`, `ReleaseMutex`, `CreateEvent`, `SignalEvent`, `ClearEvent`, `CreateMemoryBlock`, `MapMemoryBlock`, `UnmapMemoryBlock`, `CreateAddressArbiter`, `ArbitrateAddress`, `CloseHandle`, `WaitSynchronization1`, `WaitSynchronizationN`, `DuplicateHandle`, `GetSystemTick`, `ConnectToPort`, `SendSyncRequest`, `GetResourceLimit`, `GetResourceLimitLimitValues`, `GetResourceLimitCurrentValues`, `Break` |
+| Services (11) | `APT:U`, `ac:u`, `cfg:u`, `fs:USER`, `gsp::Gpu`, `hid:USER`, `ir:rst`, `ps:ps`, `ptm:sysm`, `soc:U`, `ssl:C` |
+| Memory and I/O | None: no `IORegisterMapping` (the DSP mapping is gone) and no `MemoryMapping` (VRAM; the framebuffers are in the linear heap) |
+| Dependencies | `ac`, `cfg`, `gsp`, `hid`, `ir`, `ps`, `ptm`, `socket`, `ssl` |
+
+Removed, among others: `KernelSetState`, `OpenProcess`, `MapProcessMemory`/`UnmapProcessMemory`, `ControlProcessMemory`, the DMA calls, `BindInterrupt`/`UnbindInterrupt`, `CreatePort`/`AcceptSession`/`ReplyAndReceive*`, `ControlPerformanceCounter`, `GetThreadContext`, the timer, mutex-creation and semaphore calls; and the camera, microphone, IR, news, BOSS, StreetPass, friends, HTTP, AM, PXI, MCU, local-wireless, RO loader, Y2R, DSP, CSND, `cfg:i`, `cfg:nor` and `ndm:u` services.
+
+Notes on the list:
+
+- **`ir:rst`** is not used by the app, but libctru's `hidInit()` opens it on a New 3DS (for ZL/ZR and the C-Stick) and returns an error if it cannot.
+- **`ptm:u` and `gsp::Lcd`** were expected from the source but nothing opens them: the CPU speed goes through `ptm:sysm`, and neither the app nor libctru's APT, GSP or swkbd code uses the LCD service. They are left out; add them back only if the hardware run shows a failure.
+- libctru asks for some **privileged names first** (`APT:S`/`APT:A`, `ac:i`, `cfg:i`/`cfg:s`, `hid:SPVR`) and falls back to the user service when srv refuses. Those refusals are expected.
+- **Custom firmware may relax these checks.** Luma3DS and similar firmware can patch the kernel's system-call check and the service access check, and some setups do so for every title. The trimmed RSF limits the damage on a stock-like setup, not on every console.
+
+`makerom` 0.18.4 builds the CIA from this RSF, and the exheader holds exactly the services, dependencies and system calls above (checked by decoding the exheader of a test build).
+
+### Hardware run
+
+**Not done yet.** The trimmed CIA has not been installed on a console. Until it passes on hardware, treat the list as derived from source. A missing system call faults at the call; a missing service makes the service's init fail (usually shown on screen or in `diag.log`).
+
+Procedure, on a New 3DS and on an Old 3DS if available, with the CIA installed through FBI:
+
+1. Boot from the HOME Menu. The profile list appears.
+2. Settings: set the CPU speed to 804 MHz (New 3DS), turn Passwords on (the console secret, `cfg:u`) and save.
+3. A classic session and a graphics-pipeline session (New 3DS) to a Windows host, with a saved password.
+4. The software keyboard: type a host name and a password, and use the in-session keyboard.
+5. Drop the connection (disconnect the host from the network for a moment) and let the app reconnect.
+6. HOME Menu during a session and back; close and reopen the lid.
+7. Exit with **START**, then from the HOME Menu.
+
+Record the console, firmware, CIA build, and any step that failed with its `diag.log` lines here.
+
 ## Open items
 
 - **Memory pass (deferred):** skip the graphics-pipeline decoders when the pipeline is off (about 5.5 MB, see run 3), then planar (about 6.7 MB at 800 × 480) and the bulk compression contexts (6.9 MB). This matters for T07 and the Old 3DS budget.
