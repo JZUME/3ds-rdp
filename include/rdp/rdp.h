@@ -468,5 +468,11 @@ void rdp_probe_start(const profile *target, u32 timeout_ms);
 bool rdp_probe_update(u32 keys_down, u32 keys_held, u32 keys_up);
 /* Abort and clean up before the app exits. */
 void rdp_probe_shutdown(void);
+/*
+ * Between connections: stop FreeRDP's log and close rdp-wlog.log, so
+ * turning Logging off can delete it (T21). The next rdp_start() with
+ * log_file set starts it again.
+ */
+void rdp_log_release(void);
 
 #endif

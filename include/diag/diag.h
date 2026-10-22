@@ -22,6 +22,17 @@
 #ifndef DIAG_LOG_PATH
 #define DIAG_LOG_PATH DIAG_DIR "/diag.log"
 #endif
+/*
+ * DIAG_LOG_PATH moves to DIAG_LOG_PATH ".1" once it passes this size, at
+ * open and while it is written (T21), so the two never hold much more than
+ * twice this. A host test sets its own.
+ */
+#ifndef DIAG_LOG_MAX_BYTES
+#define DIAG_LOG_MAX_BYTES (256 * 1024)
+#endif
+/* FreeRDP and WinPR's own log (rdp_client.c), written only while logging is on. */
+#define DIAG_WLOG_NAME "rdp-wlog.log"
+#define DIAG_WLOG_PATH DIAG_DIR "/" DIAG_WLOG_NAME
 
 /*
  * Snapshots of the remote desktop (T07, T09): a diagnostic, written only
@@ -43,7 +54,8 @@ typedef struct {
 
 /*
  * False if the log file should be written and could not be opened. Deletes
- * any snapshot left on the SD card, by this build or an earlier one.
+ * any snapshot left on the SD card, by this build or an earlier one, and
+ * with file logging off the logs too (T21).
  */
 bool diag_init(void);
 void diag_exit(void);
@@ -51,8 +63,10 @@ void diag_exit(void);
 /*
  * Write lines to DIAG_LOG_PATH as well as the screen (on unless turned off).
  * Before diag_init() it only decides whether diag_init() opens the file;
- * after, it opens or closes it, and turning it off deletes the snapshots.
- * False if the file could not be opened.
+ * after, it opens or closes it. Turning it off deletes the snapshots and
+ * every log: DIAG_LOG_PATH, its ".1", DIAG_WLOG_PATH and any ".tmp" of them
+ * (T21). FreeRDP's must be closed first (rdp_log_release()). False if the
+ * file could not be opened or, turning it off, a log could not be deleted.
  */
 bool diag_set_file_logging(bool on);
 /* The log file is open. */

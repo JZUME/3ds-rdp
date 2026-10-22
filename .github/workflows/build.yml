@@ -58,6 +58,16 @@ jobs:
       - name: Build and run tests/view-host
         run: make -C tests/view-host
 
+  diag-host:
+    # The diagnostic log's bounds and its deletion when Logging is turned off (T21) on Linux, with ASan and UBSan.
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Build and run tests/diag-host
+        run: make -C tests/diag-host
+
   config-host:
     # The connection profiles, saved certificate decisions, certificate checks (T13) and saved passwords (T19) on Linux, with ASan and UBSan.
     runs-on: ubuntu-latest

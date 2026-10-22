@@ -21,6 +21,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <arpa/inet.h>
 
@@ -45,7 +46,7 @@
 
 /* Same directory as diag.log. WinPR's path helpers need no sdmc: prefix (T04). */
 #define RDP_CONFIG_PATH "/3ds/3ds-rdp"
-#define RDP_WLOG_FILE "rdp-wlog.log"
+#define RDP_WLOG_FILE DIAG_WLOG_NAME
 #define RDP_WLOG_MAX_BYTES (512 * 1024)
 
 /* NetBIOS-style name: at most 15 characters. The 3DS's own host name is its IP. */
@@ -711,36 +712,39 @@ static bool apply_settings(rdpSettings *settings, const rdp_target *target, bool
 		freerdp_settings_set_uint32(settings, FreeRDP_KeyboardLayout, 0x0409);
 }
 
-/* FreeRDP and WinPR log to their own file next to diag.log, or not at all while logging is off. */
+/*
+ * FreeRDP and WinPR log to their own file next to diag.log, or not at all
+ * while logging is off. Logging is changed on the Settings tab, between
+ * connections.
+ */
 static void setup_wlog(bool to_file)
 {
-	static bool done;
-	char path[96];
-	FILE *file;
+	static bool configured;
+	struct stat st;
 	wLog *root = WLog_GetRoot();
 
 	if (root == NULL) {
 		return;
 	}
-	if (!to_file || done) {
-		/* Logging is changed on the Settings tab, between connections. */
-		WLog_SetLogLevel(root, to_file ? WLOG_INFO : WLOG_OFF);
+	if (!to_file) {
+		WLog_SetLogLevel(root, WLOG_OFF);
 		return;
 	}
-	done = true;
 
-	/* Keep it bounded: start over once it is large. */
-	snprintf(path, sizeof(path), "%s/%s", DIAG_DIR, RDP_WLOG_FILE);
-	file = fopen(path, "r");
-	if (file != NULL) {
-		fseek(file, 0, SEEK_END);
-		if (ftell(file) > RDP_WLOG_MAX_BYTES) {
-			fclose(file);
-			remove(path);
-		} else {
-			fclose(file);
-		}
+	/*
+	 * Keep it bounded at every connection, not only the first of a run
+	 * (T21): auto-reconnect makes long runs normal. The file is closed for
+	 * the check; WinPR opens it again with the next line.
+	 */
+	WLog_CloseAppender(root);
+	if (stat(DIAG_WLOG_PATH, &st) == 0 && st.st_size > RDP_WLOG_MAX_BYTES) {
+		remove(DIAG_WLOG_PATH);
 	}
+	if (configured) {
+		WLog_SetLogLevel(root, WLOG_INFO);
+		return;
+	}
+	configured = true;
 
 	if (WLog_SetLogAppenderType(root, WLOG_APPENDER_FILE)) {
 		wLogAppender *appender = WLog_GetLogAppender(root);
@@ -749,6 +753,17 @@ static void setup_wlog(bool to_file)
 			!WLog_SetLogLevel(root, WLOG_INFO)) {
 			diag_logf("rdp: WLog file appender not configured");
 		}
+	}
+}
+
+void rdp_log_release(void)
+{
+	wLog *root = WLog_GetRoot();
+
+	/* Off first, so no line opens the file again. */
+	if (root != NULL) {
+		WLog_SetLogLevel(root, WLOG_OFF);
+		WLog_CloseAppender(root);
 	}
 }
 

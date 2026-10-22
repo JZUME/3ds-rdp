@@ -12,9 +12,6 @@
 /* Set by libctru at startup: the size of the heap malloc() draws from (T08 headroom). */
 extern u32 __ctru_heap_size;
 
-/* Rotate to diag.log.1 once the log passes this size so the SD file stays bounded. */
-#define DIAG_LOG_MAX_BYTES (256 * 1024)
-
 /*
  * Lines logged from other threads (FreeRDP's connection thread) wait here
  * until the main thread calls diag_pump(): the console is not thread-safe,
@@ -24,6 +21,8 @@ extern u32 __ctru_heap_size;
 #define DIAG_SCREEN_MAX 192
 
 static FILE *s_log;
+/* The size of DIAG_LOG_PATH while it is open, to rotate it during a run (T21). */
+static long s_log_bytes;
 /* Write to DIAG_LOG_PATH as well as the screen; the app turns it on from its settings. */
 static bool s_to_file = true;
 static bool s_ready;
@@ -82,14 +81,26 @@ void diag_mem_sample(diag_mem *out)
 	out->heap_limit = __ctru_heap_size;
 }
 
+static void move_log(void)
+{
+	remove(DIAG_LOG_PATH ".1");
+	rename(DIAG_LOG_PATH, DIAG_LOG_PATH ".1");
+}
+
 static void rotate_log(void)
 {
 	struct stat st;
 
 	if (stat(DIAG_LOG_PATH, &st) == 0 && st.st_size > DIAG_LOG_MAX_BYTES) {
-		remove(DIAG_LOG_PATH ".1");
-		rename(DIAG_LOG_PATH, DIAG_LOG_PATH ".1");
+		move_log();
 	}
+}
+
+static void note_size(void)
+{
+	long at = ftell(s_log);
+
+	s_log_bytes = at > 0 ? at : 0;
 }
 
 /* The log file, with its header; the caller holds the lock or no other thread exists. */
@@ -115,9 +126,28 @@ static bool open_file(void)
 		fprintf(s_log, "mem start heap %luK arena %luK linear free %luK, heap limit %luK\n", mem.heap_used / 1024,
 			mem.heap_arena / 1024, mem.linear_free / 1024, (unsigned long)(__ctru_heap_size / 1024));
 		fflush(s_log);
+		note_size();
 	}
 
 	return s_log != NULL;
+}
+
+/*
+ * The open log has passed DIAG_LOG_MAX_BYTES: move it to ".1" and carry on
+ * in a new one, so a long session cannot fill the SD card (T21). The
+ * caller holds the lock. If the new file cannot be opened, the log stops.
+ */
+static void roll_file(void)
+{
+	fprintf(s_log, "=== continued in %s ===\n", DIAG_LOG_PATH);
+	fclose(s_log);
+	move_log();
+	s_log = fopen(DIAG_LOG_PATH, "a");
+	if (s_log != NULL) {
+		fprintf(s_log, "=== continued from %s.1 ===\n", DIAG_LOG_PATH);
+		fflush(s_log);
+		note_size();
+	}
 }
 
 static void close_file(const char *why)
@@ -159,9 +189,35 @@ static void remove_snapshots(const char *why)
 	}
 }
 
+/*
+ * Delete every log the app writes, and ".tmp" leftovers of them (T21).
+ * Each must be closed. False if one is still there.
+ */
+static bool remove_logs(unsigned *removed)
+{
+	static const char *const paths[] = {
+		DIAG_LOG_PATH, DIAG_LOG_PATH ".1", DIAG_WLOG_PATH,
+		DIAG_LOG_PATH ".tmp", DIAG_LOG_PATH ".1.tmp", DIAG_WLOG_PATH ".tmp",
+	};
+	bool ok = true;
+
+	*removed = 0;
+	for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
+		struct stat st;
+
+		if (remove(paths[i]) == 0) {
+			(*removed)++;
+		} else if (stat(paths[i], &st) == 0) {
+			ok = false;
+		}
+	}
+	return ok;
+}
+
 bool diag_init(void)
 {
 	bool ok;
+	unsigned removed;
 
 	s_start_ms = diag_now_ms();
 
@@ -173,6 +229,14 @@ bool diag_init(void)
 	ok = !s_to_file || open_file();
 	/* Older builds wrote one at every session end, logging or not. */
 	remove_snapshots("at start");
+	/* Logging off means no log on the SD card, even one an earlier build left. */
+	if (!s_to_file) {
+		bool gone = remove_logs(&removed);
+
+		if (!gone || removed != 0) {
+			diag_logf("logs deleted at start: %u files%s", removed, gone ? "" : ", some could NOT be");
+		}
+	}
 	return ok;
 }
 
@@ -185,6 +249,7 @@ void diag_exit(void)
 bool diag_set_file_logging(bool on)
 {
 	bool ok = true;
+	unsigned removed;
 
 	if (!s_ready) {
 		s_to_file = on;
@@ -202,6 +267,11 @@ bool diag_set_file_logging(bool on)
 		close_file("log turned off");
 	}
 	diag_unlock();
+	if (!on) {
+		/* Off means gone (T21): the line below reaches the screen only. */
+		ok = remove_logs(&removed);
+		diag_logf("logs %s from the SD card (%u files)", ok ? "deleted" : "NOT all deleted", removed);
+	}
 	return ok;
 }
 
@@ -232,9 +302,14 @@ static void write_line(const char *screen, const char *file)
 	}
 
 	if (s_log != NULL) {
-		fprintf(s_log, "[%8lu] %s\n", (unsigned long)(diag_now_ms() - s_start_ms), file);
+		int n = fprintf(s_log, "[%8lu] %s\n", (unsigned long)(diag_now_ms() - s_start_ms), file);
+
 		/* Flush every line so a crash or power-off still leaves the log behind. */
 		fflush(s_log);
+		s_log_bytes += n > 0 ? n : 0;
+		if (s_log_bytes > DIAG_LOG_MAX_BYTES) {
+			roll_file();
+		}
 	}
 	diag_unlock();
 }
