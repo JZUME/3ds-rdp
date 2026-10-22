@@ -215,7 +215,6 @@ typedef struct {
 	u32 heap_open;          /* heap when it last opened */
 	u32 heap_decoders;      /* heap FreeRDP's pipeline decoders took when it opened */
 	u32 heap_peak;          /* sampled around each surface command and frame */
-	u32 context_bytes[RDP_CODEC_COUNT]; /* one decoder context of each kind, measured once */
 	u32 surfaces;           /* surfaces now */
 	u32 surface_bytes;      /* their 32 bpp pixels now */
 	u32 surface_bytes_peak;
