@@ -36,10 +36,6 @@ static CRITICAL_SECTION s_lock;
 static bool s_lock_ready;
 static rdp_pipeline s_stats;
 static rdp_pipeline s_logged; /* at the last periodic log line */
-/* What one decoder context of each kind cost, measured once for each desktop size in a run. */
-static u32 s_context_bytes[RDP_CODEC_COUNT];
-static u32 s_context_width;
-static u32 s_context_height;
 
 /* FreeRDP's GDI callbacks, wrapped to measure them. Set while the channel is open. */
 static pcRdpgfxStartFrame s_start_frame;
@@ -346,58 +342,6 @@ static UINT pipe_cache_to_surface(RdpgfxClientContext *gfx, const RDPGFX_CACHE_T
 /* --- Channel ------------------------------------------------------------- */
 
 /*
- * What one decoder context of each kind costs at this desktop size, set up
- * on its own and freed again, once for each size in a run. The pipeline's
- * own set is made in one go by gdi_graphics_pipeline_init(), so it cannot
- * be split there.
- */
-static void measure_contexts(const rdpSettings *settings)
-{
-	static const struct {
-		UINT32 flag;
-		rdp_codec codec;
-	} decoders[] = {
-		{ FREERDP_CODEC_PROGRESSIVE, RDP_CODEC_PROGRESSIVE },
-		{ FREERDP_CODEC_REMOTEFX, RDP_CODEC_REMOTEFX },
-		{ FREERDP_CODEC_PLANAR, RDP_CODEC_PLANAR },
-		{ FREERDP_CODEC_CLEARCODEC, RDP_CODEC_CLEARCODEC },
-	};
-	UINT32 width = freerdp_settings_get_uint32(settings, FreeRDP_DesktopWidth);
-	UINT32 height = freerdp_settings_get_uint32(settings, FreeRDP_DesktopHeight);
-	rdpCodecs *codecs = NULL;
-
-	if (width != s_context_width || height != s_context_height) {
-		codecs = freerdp_client_codecs_new(freerdp_settings_get_uint32(settings, FreeRDP_ThreadingFlags));
-	}
-	if (codecs != NULL) {
-		memset(s_context_bytes, 0, sizeof(s_context_bytes));
-		for (size_t i = 0; i < sizeof(decoders) / sizeof(decoders[0]); i++) {
-			u32 before = heap_now();
-
-			if (freerdp_client_codecs_prepare(codecs, decoders[i].flag, width, height)) {
-				u32 after = heap_now();
-
-				s_context_bytes[decoders[i].codec] = after > before ? after - before : 0;
-			}
-		}
-		freerdp_client_codecs_free(codecs);
-		s_context_width = width;
-		s_context_height = height;
-		diag_logf("rdp pipe: one decoder context at %lux%lu: progressive %luK, remotefx %luK, planar %luK, "
-			  "clearcodec %luK",
-			(unsigned long)width, (unsigned long)height,
-			(unsigned long)(s_context_bytes[RDP_CODEC_PROGRESSIVE] / 1024),
-			(unsigned long)(s_context_bytes[RDP_CODEC_REMOTEFX] / 1024),
-			(unsigned long)(s_context_bytes[RDP_CODEC_PLANAR] / 1024),
-			(unsigned long)(s_context_bytes[RDP_CODEC_CLEARCODEC] / 1024));
-	}
-
-	lock();
-	memcpy(s_stats.context_bytes, s_context_bytes, sizeof(s_context_bytes));
-	unlock();
-}
-
-/*
  * gdi_graphics_pipeline_init() sets up every decoder at the desktop size,
  * and planar alone takes about 17 bytes a pixel. Keep RemoteFX progressive
  * (what GNOME sends) and RemoteFX; planar and ClearCodec are set up at
@@ -439,7 +383,6 @@ static void open_pipeline(rdpContext *context, RdpgfxClientContext *gfx)
 		diag_logf("rdp pipe: rdpgfx opened before the GDI surface; not used");
 		return;
 	}
-	measure_contexts(context->settings);
 
 	before = heap_now();
 	if (!gdi_graphics_pipeline_init(context->gdi, gfx)) {
@@ -521,14 +464,14 @@ static u32 ms_of(u64 us)
 	return (u32)((us + 500) / 1000);
 }
 
-static void log_codec(rdp_codec codec, const rdp_codec_stats *c, u32 context_bytes)
+static void log_codec(rdp_codec codec, const rdp_codec_stats *c)
 {
 	diag_logf("rdp pipe codec %-12s %5lu cmd, %5lu KB in, decode mean %5lu us max %6lu us, total %6lu ms; "
-		  "kept %luK, context %luK; %lu not decoded",
+		  "kept %luK; %lu not decoded",
 		rdp_codec_name(codec), (unsigned long)c->commands, (unsigned long)(c->bytes / 1024),
 		(unsigned long)(c->commands ? c->decode.total_us / c->commands : 0), (unsigned long)c->decode.max_us,
 		(unsigned long)ms_of(c->decode.total_us), (unsigned long)(c->heap_kept / 1024),
-		(unsigned long)(context_bytes / 1024), (unsigned long)c->errors);
+		(unsigned long)c->errors);
 }
 
 void rdp_pipeline_log(bool final)
@@ -569,8 +512,8 @@ void rdp_pipeline_log(bool final)
 		(unsigned long)st.frame.max_us, (unsigned long)st.fills, (unsigned long)st.surface_copies,
 		(unsigned long)st.cache_copies);
 	for (int c = 0; c < RDP_CODEC_COUNT; c++) {
-		if (st.codec[c].commands != 0 || st.context_bytes[c] != 0) {
-			log_codec((rdp_codec)c, &st.codec[c], st.context_bytes[c]);
+		if (st.codec[c].commands != 0) {
+			log_codec((rdp_codec)c, &st.codec[c]);
 		}
 	}
 }
