@@ -13,7 +13,7 @@ Download `3ds-rdp.3dsx` or `3ds-rdp.cia` from the [latest release](https://githu
 - **3DSX:** copy it to `sdmc:/3ds/` and launch it from the Homebrew Launcher.
 - **CIA:** install it with FBI or another CIA installer, then start it from the HOME Menu.
 
-Settings, profiles and logs are kept in `sdmc:/3ds/3ds-rdp/`.
+Settings, profiles and logs are kept in `sdmc:/3ds/3ds-rdp/`. The TCP connect timeout is `timeout_ms` in `settings.cfg` there (5000 by default, 500 to 30000); edit it on a PC if a slow network needs longer.
 
 **Logging** (Settings tab, off by default) writes `diag.log` and `rdp-wlog.log` there for bug reports. They hold host names, user names and certificate details, never passwords, and are kept to about 1 MiB in all. Turning Logging off (touch it twice) deletes them, and so does starting the app with it off: copy them off first.
 

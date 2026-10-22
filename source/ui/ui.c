@@ -26,7 +26,6 @@
 #include "ui_keyboard.h"
 #include "ui_pointer.h"
 #include "ui_settings.h"
-#include "ui_top.h"
 
 #define TAB_H (PLATFORM_TAB_ROWS * UI_CHAR_H)
 /* Four session tabs leave room for "no desktop" or the modifiers' initials beside them. */
@@ -186,7 +185,6 @@ static void select_tab(tab next)
 void ui_init(void)
 {
 	/* The profiles are needed even without the screen: SELECT connects to the selected one. */
-	top_init();
 	hosts_init();
 	settings_log();
 	if (platform_bottom_framebuffer() == NULL) {
@@ -216,7 +214,7 @@ void ui_update(u32 down, u32 held)
 	 * first. No tab is first in one mode and shown in the other, so the
 	 * tab always changes and select_tab() draws the new bar.
 	 */
-	if (rdp_probe_active() != s_session) {
+	if (rdp_session_active() != s_session) {
 		s_session = !s_session;
 		diag_logf("ui: %s tabs", s_session ? "session" : "host");
 		select_tab(mode_tabs(&tab_count)[0]);

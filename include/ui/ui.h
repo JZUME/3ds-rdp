@@ -78,7 +78,7 @@ void ui_profile_edit_port(void);
 /* Connect was touched since the last call. */
 bool ui_connect_requested(void);
 
-/* The TCP connect timeout for a connection. */
+/* The TCP connect timeout for a connection: timeout_ms in settings.cfg. */
 u32 ui_connect_timeout_ms(void);
 
 /* --- The top screen while choosing a host (no connection) -------------------- */

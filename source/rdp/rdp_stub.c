@@ -6,29 +6,29 @@
 #include "rdp/passwords.h"
 #include "rdp/rdp.h"
 
-bool rdp_probe_available(void)
+bool rdp_session_available(void)
 {
 	return false;
 }
 
-const char *rdp_probe_backend(void)
+const char *rdp_backend_version(void)
 {
 	return "FreeRDP not linked (plain make)";
 }
 
-bool rdp_probe_active(void)
+bool rdp_session_active(void)
 {
 	return false;
 }
 
-void rdp_probe_start(const profile *target, u32 timeout_ms)
+void rdp_session_start(const profile *target, u32 timeout_ms)
 {
 	(void)target;
 	(void)timeout_ms;
-	diag_logf("RDP probe needs scripts/freerdp-3ds-build.sh");
+	diag_logf("rdp: connecting needs scripts/freerdp-3ds-build.sh");
 }
 
-bool rdp_probe_update(u32 keys_down, u32 keys_held, u32 keys_up)
+bool rdp_session_update(u32 keys_down, u32 keys_held, u32 keys_up)
 {
 	(void)keys_down;
 	(void)keys_held;
@@ -36,7 +36,7 @@ bool rdp_probe_update(u32 keys_down, u32 keys_held, u32 keys_up)
 	return false;
 }
 
-void rdp_probe_shutdown(void)
+void rdp_session_shutdown(void)
 {
 }
 

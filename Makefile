@@ -22,7 +22,7 @@ RDP_EXCLUDE	:=	rdp_stub.c
 RDP_LDFLAGS	:=	-Wl,--wrap=freerdp_image_copy,--wrap=freerdp_image_copy_no_overlap
 else
 # Saved passwords (T19) need OpenSSL too: rdp_stub.c says the build has none.
-RDP_EXCLUDE	:=	rdp_cert.c rdp_client.c rdp_graphics.c rdp_input.c rdp_layout.c rdp_passwords.c rdp_pipeline.c rdp_probe.c \
+RDP_EXCLUDE	:=	rdp_cert.c rdp_client.c rdp_graphics.c rdp_input.c rdp_layout.c rdp_passwords.c rdp_pipeline.c rdp_session.c \
 			rdp_region.c rdp_view.c credentials.c
 endif
 

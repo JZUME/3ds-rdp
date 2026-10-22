@@ -1,6 +1,6 @@
 # Network and diagnostics harness (T02)
 
-> **Removed.** The TCP probe (**A**, **R**, and the blocking mode) is no longer in the app; this page is kept as the record of what it found. Its bounded non-blocking connect stays in `source/platform/net.c` as `net_tcp_connect()`, which the RDP client uses, and `timeout_ms` in `net-test.cfg` is still its timeout. `scripts/tcp-endpoint.py` remains for the WinPR socket tests.
+> **Removed.** The TCP probe (**A**, **R**, and the blocking mode) is no longer in the app; this page is kept as the record of what it found. Its bounded non-blocking connect stays in `source/platform/net.c` as `net_tcp_connect()`, which the RDP client uses, and its timeout is now `timeout_ms` in `settings.cfg`. The app no longer reads `net-test.cfg`: the T27 cleanup dropped its connect timeout and the one-time import of its host and port as a first profile. `scripts/tcp-endpoint.py` remains for the WinPR socket tests.
 
 The `.3dsx` contains a TCP probe used to check 3DS networking before FreeRDP is added. It resolves a configured host, opens a TCP connection, shuts it down and closes it, and logs each stage with timing and memory figures. It does not send any data or implement a protocol.
 
