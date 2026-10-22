@@ -40,6 +40,10 @@ void rdp_probe_shutdown(void)
 {
 }
 
+void rdp_log_release(void)
+{
+}
+
 bool rdp_input_scancode(u16 scancode, bool down, bool repeat)
 {
 	(void)scancode;

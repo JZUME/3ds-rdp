@@ -150,6 +150,24 @@ With saved passwords off (the default, [T19](credentials-3ds.md)), all of this s
 - `profiles.cfg` holds the user name, which is not a secret, and only when the user typed it into the profile.
 - `known-hosts` holds public fingerprints only.
 - `diag.log` gets hosts, ports, user names, fingerprints, stages and errors. The [loopback check](#desktop-loopback-check) searched every file the client wrote (`diag.log`, `rdp-wlog.log`, `known-hosts`, the snapshots) for both test passwords and found none.
+
+### What the logs hold, and when they go (T21)
+
+The logs are written only with **Logging** on (Settings tab; off by default). [T21](https://github.com/soup-bowl/3ds-rdp/issues/48) bounds them and removes them:
+
+| File (`sdmc:/3ds/3ds-rdp/`) | Holds | Bound |
+| --- | --- | --- |
+| `diag.log`, `diag.log.1` | Host names and ports, user names and domains (`rdp: user DOMAIN\user`), which saved password was used (`passwords: using the saved password for user@host:port`), certificate subjects and fingerprints, stages, timings, errors, perf lines. Never a password. | `diag.log` moves to `diag.log.1` whenever it passes 256 KiB, at start and while it is written, so the two hold at most about 512 KiB. |
+| `rdp-wlog.log` | FreeRDP's and WinPR's own messages at `INFO`: the same kind of host and certificate detail. Never a password. | Deleted at the start of any connection (not only the first of a run) once it passes 512 KiB. |
+
+- **Turning Logging off deletes them.** The first touch shows `Off and delete?` and says what the logs hold; the second closes both logs and deletes `diag.log`, `diag.log.1`, `rdp-wlog.log` and any `.tmp` of them, along with the [snapshots](graphics-3ds.md#snapshots). The note says `Logs deleted from the SD card`, or `Could not delete the logs: SD card?` if one is still there. Copy the logs off before turning Logging off.
+- **Starting with Logging off deletes them too**, so a log left by an earlier build, or by a run that ended without turning Logging off from the app, does not stay behind.
+- The **Help** page says the same in short.
+- Each `diag.log` line is still flushed on its own, so a crash or power-off keeps the lines before it. With rotation, that costs SD-card time but cannot fill the card.
+
+`make -C tests/diag-host` runs the real `diag.c` on Linux with a 16 KiB limit: 20 000 lines never take `diag.log` and `diag.log.1` past twice the limit, and turning Logging off, or starting with it off, leaves none of the logs or snapshots.
+
+**Hardware result (T21):** passed on a 3DS with the FreeRDP build against a Windows host. With Logging on, two connections in one run both wrote to `rdp-wlog.log`. The second touch on Logging deleted `diag.log` and `rdp-wlog.log` after those connections, and a connection with Logging off did not create them again. Touching elsewhere cancelled `Off and delete?`. Starting with Logging off deleted a leftover `diag.log`. The confirmation lines and the Help lines fit on the screen.
 - The known gap from T06 is closed by T19: the software keyboard's shared buffer is cleared before it is freed after a password ([credentials-3ds.md](credentials-3ds.md#keeping-secrets-out-of-logs-and-memory)).
 
 ## Code
