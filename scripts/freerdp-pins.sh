@@ -25,3 +25,10 @@ OPENSSL_CONFIG_OPTIONS=(
 	no-rmd160 no-dsa no-ec2m no-gost no-ocsp no-ts no-cms no-ct no-cmp
 	no-srtp no-nextprotoneg no-ssl-trace
 )
+
+# The devkitARM image every devkitARM CI job and the devcontainer run in: a
+# dated tag plus its digest, so a release builds with the toolchain its pull
+# request was reviewed with. The workflows and .devcontainer/devcontainer.json
+# repeat it; the Build workflow's pins job checks they match this line. See
+# docs/toolchain.md for how to bump it.
+DEVKITARM_IMAGE=devkitpro/devkitarm:20260610@sha256:116afba8df8453961de2936ffab20dd441edf4d682856c1ec8b0e53d7ed0bbf5
