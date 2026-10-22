@@ -166,6 +166,8 @@ The logs are written only with **Logging** on (Settings tab; off by default). [T
 - Each `diag.log` line is still flushed on its own, so a crash or power-off keeps the lines before it. With rotation, that costs SD-card time but cannot fill the card.
 
 `make -C tests/diag-host` runs the real `diag.c` on Linux with a 16 KiB limit: 20 000 lines never take `diag.log` and `diag.log.1` past twice the limit, and turning Logging off, or starting with it off, leaves none of the logs or snapshots.
+
+**Hardware result (T21):** passed on a 3DS with the FreeRDP build against a Windows host. With Logging on, two connections in one run both wrote to `rdp-wlog.log`. The second touch on Logging deleted `diag.log` and `rdp-wlog.log` after those connections, and a connection with Logging off did not create them again. Touching elsewhere cancelled `Off and delete?`. Starting with Logging off deleted a leftover `diag.log`. The confirmation lines and the Help lines fit on the screen.
 - The known gap from T06 is closed by T19: the software keyboard's shared buffer is cleared before it is freed after a password ([credentials-3ds.md](credentials-3ds.md#keeping-secrets-out-of-logs-and-memory)).
 
 ## Code
