@@ -54,170 +54,70 @@ AccessControlInfo:
   RunnableOnSleep               : false
   SpecialMemoryArrange          : true
 
-  IORegisterMapping:
-    - 1ff00000-1ff7ffff   # DSP memory
-  MemoryMapping:
-    - 1f000000-1f5fffff:r # VRAM
+  # No IORegisterMapping or MemoryMapping: the app maps no device registers,
+  # DSP memory or VRAM. The framebuffers are in linear heap (gfxInitDefault).
 
+  # Only what libctru, WinPR and the app call (T24, docs/freerdp-3ds.md#cia-access-control-t24).
+  # The hardware run is the final word: a missing system call faults at the
+  # call, and a missing service makes srvGetServiceHandle fail.
   SystemCallAccess:
-    ControlMemory: 1
-    QueryMemory: 2
-    ExitProcess: 3
-    GetProcessAffinityMask: 4
-    SetProcessAffinityMask: 5
-    GetProcessIdealProcessor: 6
-    SetProcessIdealProcessor: 7
-    CreateThread: 8
-    ExitThread: 9
-    SleepThread: 10
-    GetThreadPriority: 11
-    SetThreadPriority: 12
-    GetThreadAffinityMask: 13
-    SetThreadAffinityMask: 14
-    GetThreadIdealProcessor: 15
-    SetThreadIdealProcessor: 16
-    GetCurrentProcessorNumber: 17
-    Run: 18
-    CreateMutex: 19
-    ReleaseMutex: 20
-    CreateSemaphore: 21
-    ReleaseSemaphore: 22
-    CreateEvent: 23
-    SignalEvent: 24
-    ClearEvent: 25
-    CreateTimer: 26
-    SetTimer: 27
-    CancelTimer: 28
-    ClearTimer: 29
-    CreateMemoryBlock: 30
-    MapMemoryBlock: 31
-    UnmapMemoryBlock: 32
-    CreateAddressArbiter: 33
-    ArbitrateAddress: 34
-    CloseHandle: 35
-    WaitSynchronization1: 36
-    WaitSynchronizationN: 37
-    SignalAndWait: 38
-    DuplicateHandle: 39
-    GetSystemTick: 40
-    GetHandleInfo: 41
-    GetSystemInfo: 42
-    GetProcessInfo: 43
-    GetThreadInfo: 44
-    ConnectToPort: 45
-    SendSyncRequest1: 46
-    SendSyncRequest2: 47
-    SendSyncRequest3: 48
-    SendSyncRequest4: 49
-    SendSyncRequest: 50
-    OpenProcess: 51
-    OpenThread: 52
-    GetProcessId: 53
-    GetProcessIdOfThread: 54
-    GetThreadId: 55
-    GetResourceLimit: 56
-    GetResourceLimitLimitValues: 57
-    GetResourceLimitCurrentValues: 58
-    GetThreadContext: 59
-    Break: 60
-    OutputDebugString: 61
-    ControlPerformanceCounter: 62
-    CreatePort: 71
-    CreateSessionToPort: 72
-    CreateSession: 73
-    AcceptSession: 74
-    ReplyAndReceive1: 75
-    ReplyAndReceive2: 76
-    ReplyAndReceive3: 77
-    ReplyAndReceive4: 78
-    ReplyAndReceive: 79
-    BindInterrupt: 80
-    UnbindInterrupt: 81
-    InvalidateProcessDataCache: 82
-    StoreProcessDataCache: 83
-    FlushProcessDataCache: 84
-    StartInterProcessDma: 85
-    StopDma: 86
-    GetDmaState: 87
-    RestartDma: 88
-    ControlProcessMemory: 112
-    MapProcessMemory: 113
-    UnmapProcessMemory: 114
-    KernelSetState: 124
-    QueryProcessMemory: 125
+    ControlMemory: 1               # libctru: heap and linear heap at start, freed at exit
+    QueryMemory: 2                 # libctru mappableAlloc: places the HID, GSP and APT shared memory
+    ExitProcess: 3                 # libctru: exit
+    CreateThread: 8                # the RDP connection thread (WinPR CreateThread -> pthread -> threadCreate); APT and GSP event threads
+    ExitThread: 9                  # libctru threadExit, at the end of each thread
+    SleepThread: 10                # nanosleep/usleep (WinPR Sleep, FreeRDP), APT
+    ReleaseMutex: 20               # libctru APT: the APT lock
+    CreateEvent: 23                # libctru APT and GSP events
+    SignalEvent: 24                # libctru APT and GSP event threads
+    ClearEvent: 25                 # libctru APT, GSP, HID and ir:rst events
+    CreateMemoryBlock: 30          # libctru socInit (SOC buffer), swkbd (applet shared memory), sslc
+    MapMemoryBlock: 31             # libctru gspInit, hidInit, irrstInit shared memory; APT capture buffer for the swkbd applet
+    UnmapMemoryBlock: 32           # the same, on exit
+    CreateAddressArbiter: 33       # libctru synchronization init (LightLock, CondVar, newlib locks)
+    ArbitrateAddress: 34           # LightLock (diag, trust prompt), CondVar (WinPR waits), newlib and pthread locks
+    CloseHandle: 35                # every service session, event and thread handle
+    WaitSynchronization1: 36       # threadJoin, APT lock, GSP and HID events
+    WaitSynchronizationN: 37       # libctru APT event thread, hidWaitForEvent
+    DuplicateHandle: 39            # libctru srvInit/srvGetServiceHandle (srv:pm on old kernels, loader-given handles)
+    GetSystemTick: 40              # timing: diag, platform, clock_gettime, WinPR GetTickCount
+    ConnectToPort: 45              # libctru srvInit ("srv:") and errf ("err:f")
+    SendSyncRequest: 50            # every service call (IPC)
+    GetResourceLimit: 56           # libctru __system_allocateHeaps: heap size
+    GetResourceLimitLimitValues: 57    # the same
+    GetResourceLimitCurrentValues: 58  # the same
+    Break: 60                      # libctru panics: svcBreak on a fatal error or abort()
 
   InterruptNumbers:
 
-  # At most 34. The app itself uses APT, cfg, fs, gsp, hid, ac, soc, ptm:sysm
-  # (CPU speed) and the swkbd applet; WinPR's entropy source uses ps:ps and ssl:C.
+  # Only what the app opens (T24). libctru tries some privileged names first
+  # (APT:S/APT:A, ac:i, cfg:i/cfg:s, hid:SPVR); those requests fail and it
+  # falls back to the user service listed here.
   ServiceAccessControl:
-    - APT:U
-    - ac:u
-    - am:net
-    - boss:U
-    - cam:u
-    - cecd:u
-    - cfg:i
-    - cfg:nor
-    - cfg:u
-    - csnd:SND
-    - dsp::DSP
-    - frd:u
-    - fs:USER
-    - gsp::Gpu
-    - gsp::Lcd
-    - hid:USER
-    - http:C
-    - ir:rst
-    - ir:u
-    - ir:USER
-    - ldr:ro
-    - mcu::HWC
-    - mic:u
-    - ndm:u
-    - news:s
-    - nwm::EXT
-    - nwm::UDS
-    - ps:ps
-    - ptm:sysm
-    - ptm:u
-    - pxi:dev
-    - soc:U
-    - ssl:C
-    - y2r:u
+    - APT:U        # aptInit: HOME Menu, sleep, exit; launches the software keyboard applet (swkbd)
+    - ac:u         # acInit: Wi-Fi status before a connection (ACU_GetWifiStatus)
+    - cfg:u        # cfguInit: console model and console-unique hash (password key, CFGU_GenHashConsoleUnique)
+    - fs:USER      # fsInit and the sdmc device: profiles, known hosts, settings, logs
+    - gsp::Gpu     # gfxInit: framebuffers, VBlank, screen hand-over to the HOME Menu and applets
+    - hid:USER     # hidInit: buttons, Circle Pad, touch screen
+    - ir:rst       # hidInit on a New 3DS (libctru opens it for ZL/ZR and the C-Stick)
+    - ps:ps        # WinPR getentropy (PS_GenerateRandomBytes): OpenSSL seed
+    - ptm:sysm     # osSetSpeedupEnable: 804 MHz and L2 cache on a New 3DS; APT re-applies it on resume
+    - soc:U        # socInit: TCP, DNS
+    - ssl:C        # WinPR getentropy fallback (sslcGenerateRandomData)
 
 SystemControlInfo:
   SaveDataSize: 0KB
   RemasterVersion: 0
   StackSize: 0x40000
+  # The system modules behind the services above (fs is part of the firmware).
   Dependency:
-    ac: 0x0004013000002402
-    am: 0x0004013000001502
-    boss: 0x0004013000003402
-    camera: 0x0004013000001602
-    cecd: 0x0004013000002602
-    cfg: 0x0004013000001702
-    codec: 0x0004013000001802
-    csnd: 0x0004013000002702
-    dlp: 0x0004013000002802
-    dsp: 0x0004013000001a02
-    friends: 0x0004013000003202
-    gpio: 0x0004013000001b02
-    gsp: 0x0004013000001c02
-    hid: 0x0004013000001d02
-    http: 0x0004013000002902
-    i2c: 0x0004013000001e02
-    ir: 0x0004013000003302
-    mcu: 0x0004013000001f02
-    mic: 0x0004013000002002
-    ndm: 0x0004013000002b02
-    news: 0x0004013000003502
-    nim: 0x0004013000002c02
-    nwm: 0x0004013000002d02
-    pdn: 0x0004013000002102
-    ps: 0x0004013000003102
-    ptm: 0x0004013000002202
-    ro: 0x0004013000003702
-    socket: 0x0004013000002e02
-    spi: 0x0004013000002302
-    ssl: 0x0004013000002f02
+    ac: 0x0004013000002402      # ac:u
+    cfg: 0x0004013000001702     # cfg:u
+    gsp: 0x0004013000001c02     # gsp::Gpu
+    hid: 0x0004013000001d02     # hid:USER
+    ir: 0x0004013000003302      # ir:rst
+    ps: 0x0004013000003102      # ps:ps
+    ptm: 0x0004013000002202     # ptm:sysm
+    socket: 0x0004013000002e02  # soc:U
+    ssl: 0x0004013000002f02     # ssl:C
