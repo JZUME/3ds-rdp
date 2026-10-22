@@ -22,7 +22,22 @@ export DEVKITARM="${DEVKITPRO}/devkitARM"
 export PATH="${DEVKITPRO}/tools/bin:${DEVKITARM}/bin:${PATH}"
 ```
 
-CI and the [GitHub Codespaces devcontainer](../.devcontainer/devcontainer.json) both use `devkitpro/devkitarm:latest`, so they do not need to hit the apt.devkitpro.org installer (that host currently blocks many CI/VPN/cloud networks).
+CI and the [GitHub Codespaces devcontainer](../.devcontainer/devcontainer.json) both use the `devkitpro/devkitarm` image, so they do not need to hit the apt.devkitpro.org installer (that host currently blocks many CI/VPN/cloud networks).
+
+## Pinned devkitARM image
+
+The image is pinned by tag and digest as `DEVKITARM_IMAGE` in [`scripts/freerdp-pins.sh`](../scripts/freerdp-pins.sh), next to the FreeRDP and OpenSSL pins, so a release builds with the same toolchain as the pull request that was reviewed. It is currently `devkitpro/devkitarm:20260610@sha256:116afba8df8453961de2936ffab20dd441edf4d682856c1ec8b0e53d7ed0bbf5`, which was `latest` when it was pinned.
+
+To bump it:
+
+1. Pick a dated tag from [Docker Hub](https://hub.docker.com/r/devkitpro/devkitarm/tags) and read its digest there, or with `docker buildx imagetools inspect devkitpro/devkitarm:<tag>` (the top-level `Digest:`).
+2. Set `DEVKITARM_IMAGE=devkitpro/devkitarm:<tag>@sha256:<digest>` in `scripts/freerdp-pins.sh`, and the same string in every `container:` line under `.github/workflows/` and in `.devcontainer/devcontainer.json`.
+3. Run `./scripts/check-image-pin.sh` (the Build workflow's `pins` job runs it too): it fails if any of them differ.
+4. Let CI build, then update the package table below from the *Record toolchain* step's output.
+
+## makerom and bannertool
+
+`make cia` needs `makerom` and `bannertool`, which devkitPro does not ship. [`scripts/cia-tools.sh`](../scripts/cia-tools.sh) downloads pinned releases (`bannertool` from the `diasurgical` fork, as the original release is gone) and checks the SHA-256 of each zip, and of the binary it takes from the zip, before unzipping or installing anything; a mismatch stops the script. To bump either tool, update its version, both hashes and the path of the x86_64 Linux binary inside the zip in that script.
 
 ## Expected packages
 
