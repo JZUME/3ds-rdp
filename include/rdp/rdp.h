@@ -330,7 +330,8 @@ void rdp_abort(void);
 /*
  * Write the surface, the viewport and the current pointer as BMP files next
  * to diag.log (desktop.bmp, viewport.bmp, pointer.bmp), from the connection
- * thread between updates. One is also written when a session ends.
+ * thread between updates. Only while file logging is on, otherwise nothing:
+ * a diagnostic, never written unasked (T20).
  */
 void rdp_request_snapshot(void);
 

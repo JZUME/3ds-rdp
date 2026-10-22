@@ -15,6 +15,8 @@ Download `3ds-rdp.3dsx` or `3ds-rdp.cia` from the [latest release](https://githu
 
 Settings, profiles and logs are kept in `sdmc:/3ds/3ds-rdp/`.
 
+Nothing from the remote desktop is saved to the SD card in normal use. With **Logging** on (Settings tab), **Y** on the status screen saves a diagnostic snapshot (`desktop.bmp`, `viewport.bmp`, `pointer.bmp`). It holds whatever the remote screen showed, unencrypted, and is deleted the next time the app starts or Logging is turned off.
+
 ## Controls
 
 Add a host on the lower screen's **Hosts** tab, then press **SELECT** (or touch **Connect**) to connect. Once the desktop is shown:
