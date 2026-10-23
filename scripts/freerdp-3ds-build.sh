@@ -10,6 +10,7 @@
 #   FREERDP_WORK_DIR  where sources and builds go (default: .freerdp/)
 #   JOBS              parallel build jobs (default: nproc)
 #   BUILD_CIA=1       also make 3ds-rdp.cia (needs scripts/cia-tools.sh first)
+#   PROFILE=1         build the app with the T08/T09 profiling (docs/desktop-3ds.md#profile)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -85,7 +86,7 @@ app_targets=(all)
 [[ "${BUILD_CIA:-}" == 1 ]] && app_targets=(cia)
 run_logged "${OUT}/build/app.log" make -C "${ROOT}" -j"${JOBS}" "${app_targets[@]}" \
 	FREERDP_PREFIX="${FREERDP_PREFIX}" WINPR_PREFIX="${WINPR_PREFIX}" \
-	OPENSSL_PREFIX="${OPENSSL_PREFIX}" COMPAT_INCLUDE="${COMPAT_INCLUDE}"
+	OPENSSL_PREFIX="${OPENSSL_PREFIX}" COMPAT_INCLUDE="${COMPAT_INCLUDE}" PROFILE="${PROFILE:-}"
 
 ELF="${ROOT}/3ds-rdp.elf"
 MAP="${ROOT}/build/3ds-rdp.map"
@@ -101,12 +102,20 @@ for symbol in getentropy _getentropy_r __syscall_tls_create __syscall_tls_set __
 		exit 1
 	fi
 done
+# The profiling wraps are in a PROFILE=1 build only (T25).
+if grep -qE " [Tt] __wrap_freerdp_image_copy" <<<"${symbols}"; then
+	[[ "${PROFILE:-}" == 1 ]] || { echo "3ds-rdp.elf: profiling wraps in a build without PROFILE=1" >&2; exit 1; }
+elif [[ "${PROFILE:-}" == 1 ]]; then
+	echo "3ds-rdp.elf: PROFILE=1 but __wrap_freerdp_image_copy is not defined" >&2
+	exit 1
+fi
 
 # --- Report -----------------------------------------------------------------
 echo
 echo "FreeRDP ${FREERDP_TAG} (${FREERDP_COMMIT}), core + client common + drdynvc/rdpgfx client channels"
 echo "OpenSSL ${OPENSSL_TAG} (${OPENSSL_COMMIT})"
 echo "toolchain: $(arm-none-eabi-gcc --version | head -n 1)"
+[[ "${PROFILE:-}" == 1 ]] && echo "app built with PROFILE=1 (T08/T09 profiling)"
 echo
 echo "libraries:"
 ls -l "${FREERDP_PREFIX}"/lib/libfreerdp3.a "${FREERDP_PREFIX}"/lib/libfreerdp-client3.a \

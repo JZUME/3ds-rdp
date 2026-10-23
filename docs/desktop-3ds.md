@@ -91,14 +91,36 @@ The issue asks for protocol decode, colour conversion, copying and presentation 
 | --- | --- | --- |
 | `rx` | connection | Each `freerdp_check_event_handles()` call: reading the socket, TLS, bulk decompression, parsing, decoding, painting and `copy`. Its share of the session time is the connection thread's **busy** figure |
 | `paint` | connection | `BeginPaint` to `EndPaint` of one update: parsing it, decoding bitmaps and drawing orders into the GDI surface |
-| `convert` | connection | Inside `paint`: FreeRDP's pixel copies and colour conversion (`freerdp_image_copy()` and `freerdp_image_copy_no_overlap()`), timed by wrapping both at link time (`-Wl,--wrap`). This catches the codecs writing pixels in the surface format and the GDI blitting bitmaps into the surface. At 16 bpp into RGB565 it is a copy; at 32 bpp it would be a real conversion |
-| decode | — | `paint` − `convert`: interleaved RLE decoding, parsing and order drawing |
+| `convert` | connection | **`PROFILE=1` builds only.** Inside `paint`: FreeRDP's pixel copies and colour conversion (`freerdp_image_copy()` and `freerdp_image_copy_no_overlap()`), timed by wrapping both at link time (`-Wl,--wrap`). This catches the codecs writing pixels in the surface format and the GDI blitting bitmaps into the surface. At 16 bpp into RGB565 it is a copy; at 32 bpp it would be a real conversion |
+| decode | — | `paint` − `convert` (`PROFILE=1` builds): interleaved RLE decoding, parsing and order drawing |
 | `copy` | connection | `EndPaint`: the painted rectangles copied from the surface into the viewport |
 | `send` | connection | Each input event handed to FreeRDP |
 | `present` | main | Steps 1–4 [above](#display) for a frame that changed: the rotated copy and the cursor |
 | `flush` | main | `gfxFlushBuffers()` each frame while the desktop is shown: writing the framebuffers back from the CPU cache so the LCD sees them |
 
-Every 10 s during a session the log gets two lines, and at the end the totals:
+### Profiling builds (T25)
+
+The T08 and T09 questions are answered, so the measurements that cost the connection thread time on every update are left out of normal builds. Build with `PROFILE=1` to put them back:
+
+```
+PROFILE=1 scripts/freerdp-3ds-build.sh        # or: make clean && make PROFILE=1 FREERDP_PREFIX=...
+```
+
+| | Default and release builds | `PROFILE=1` |
+| --- | --- | --- |
+| `-Wl,--wrap=freerdp_image_copy*` (`convert`) | Not linked: `RDP_LDFLAGS` is empty | Linked; `rdp time convert` and `convert` in `rdp perf` / `rdp profile` |
+| Bitmap cache trace ([T09](dirty-regions-3ds.md#bitmap-caching)) | No bitmap data is hashed; no `rdp cache trace` line | Every bitmap rectangle hashed; `rdp cache trace` at the end |
+| `rdp perf` and `rdp pipe:` every 10 s | Not logged | Logged |
+| `rx`, `paint`, `copy`, `send`, `zoom` timings, `rdp time …`, `rdp profile` | Kept: the panel's busy figure and the T14 run records need them | Kept |
+| `rdp matrix:` lines (T14) | Unchanged | Unchanged |
+
+`scripts/freerdp-3ds-build.sh` checks the link: it fails if a default build has the wrap, or a `PROFILE=1` build lacks it. Without `PROFILE=1` the end-of-session profile line splits `paint` from `copy` only:
+
+```
+rdp profile over 7266 ms: rx 1.8% busy; paint 108 ms, copy 7 ms; 67 input sent, 0 refused, 0 dropped
+```
+
+In a `PROFILE=1` build, every 10 s during a session the log gets two lines, and at the end the totals:
 
 ```
 rdp perf 7266 ms: 118 upd, rx 137 ms (1.8%), paint 108 (convert 9), copy 7 ms; 67 input; heap 0K
@@ -211,7 +233,7 @@ The issue asks for text, scrolling and a moving window on an NLA-required host, 
 
 **Run 2** (New 3DS, 19 October 2026, the fit-to-screen build; reported by the project owner, no logs posted). Same host. Larger desktops now fit the screen: "Works perfectly, and proves the project works!" On the strength of the two runs the owner judged **milestone A passed** ([decision record](decision-milestone-a.md)).
 
-The table below is for a logged run, still to do, that records the figures.
+The table below is for a logged run, still to do, that records the figures. Make it with a `PROFILE=1` build to get `convert`.
 
 | Item | Result |
 | --- | --- |
