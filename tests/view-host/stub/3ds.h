@@ -29,6 +29,8 @@ typedef int32_t s32;
 #define KEY_DDOWN BIT(7)
 #define KEY_R BIT(8)
 #define KEY_L BIT(9)
+#define KEY_ZL BIT(14)
+#define KEY_ZR BIT(15)
 #define KEY_X BIT(10)
 #define KEY_Y BIT(11)
 

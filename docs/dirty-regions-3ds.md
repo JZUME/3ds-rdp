@@ -157,7 +157,7 @@ The issue asks for a documented hardware test that reproduces each graphical cas
    - **Invalidation:** leave the desktop idle with the clock showing. Open Notepad and leave the caret blinking.
    - **Cursor:** rest the cursor on the blinking caret and over the clock for 10 s each (the T08 double-blend case: the cursor's shadow must not darken). Hover over text (I-beam), a window edge (resize arrows), a link or the Start button; move slowly and quickly; push it into each corner of the screen.
    - **Overlapping windows:** open File Explorer as well. Drag Notepad over it and back, slowly and quickly. Click each to bring it to the front. Minimise and restore one.
-   - **Scrolling:** type or paste enough lines in Notepad to scroll; scroll with **L**/**R** (single notches and held) and by dragging the scroll bar with **A**.
+   - **Scrolling:** type or paste enough lines in Notepad to scroll; scroll with **ZL**/**ZR** (single notches and held) and by dragging the scroll bar with **A**.
    - **Text:** type two lines with **X**; select text by dragging with **A** held (the highlight follows); click elsewhere to clear it.
    - **Interruptions:** open the system keyboard with **X** and cancel it; press **HOME** and come back; close the lid for a few seconds and open it.
 5. Connect again at **1200 × 720** (**→** four times on the harness screen; the mode is still `check`) and repeat the cursor and window cases. On the scaled desktop, hover over a one-pixel-wide target (a window border) and check the highlight appears when the cursor's tip is on it.

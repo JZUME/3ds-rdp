@@ -39,7 +39,8 @@ Once the desktop is shown:
 | --- | --- |
 | Circle Pad | Move the pointer |
 | **A** / **B** | Left / right button (hold to drag) |
-| **L** / **R** | Wheel up / down |
+| **ZL** / **ZR** | Wheel up / down (New 3DS) |
+| **L** / **R** | Previous / next tab on the lower screen |
 | D-pad | Arrow keys |
 | **X** | Type text on the system keyboard (a new line is Enter) |
 | **Y** | Zoom: the whole desktop (fit) or one to one, following the pointer |

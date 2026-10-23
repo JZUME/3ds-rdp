@@ -10,9 +10,10 @@
  * and Logs.
  * Each change of mode goes back to the mode's first tab.
  *
- * While choosing a host the buttons work the tabs too: L and R step
- * through them, and the D-pad, A and B go to the tab shown (Up and Down
- * select a profile outside the Settings tab).
+ * L and R step through the tabs in either mode (during a connection ZL
+ * and ZR turn the wheel instead). While choosing a host the D-pad, A and
+ * B go to the tab shown too (Up and Down select a profile outside the
+ * Settings tab).
  *
  * The tab bar takes the console rows above the panel (PLATFORM_TAB_ROWS),
  * so the consoles never print over it. While another tab than Logs is
@@ -202,9 +203,7 @@ static void step_tab(int step)
 /* The buttons while choosing a host. SELECT, START, X and Y are main.c's and ui_top.c's. */
 static void host_buttons(u32 down)
 {
-	if (down & (KEY_L | KEY_R)) {
-		step_tab((down & KEY_R) ? 1 : -1);
-	} else if (s_tab == TAB_HOSTS) {
+	if (s_tab == TAB_HOSTS) {
 		hosts_buttons(down);
 	} else if (s_tab == TAB_SETTINGS) {
 		settings_buttons(down);
@@ -254,8 +253,12 @@ void ui_update(u32 down, u32 held)
 		switched = true;
 	}
 	/* Not on the frame the mode changed: that press ended or started the connection. */
-	if (!s_session && !switched) {
-		host_buttons(down);
+	if (!switched) {
+		if (down & (KEY_L | KEY_R)) {
+			step_tab((down & KEY_R) ? 1 : -1);
+		} else if (!s_session) {
+			host_buttons(down);
+		}
 	}
 
 	tabs = mode_tabs(&tab_count);

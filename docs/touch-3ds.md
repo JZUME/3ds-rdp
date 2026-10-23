@@ -145,7 +145,7 @@ Not yet run.
 ## Open items
 
 - **Hardware run**, above; in particular whether Touch is usable on a scaled desktop, what the copy costs on an Old 3DS, and whether the speed curve, the 4 pixel slop, the 600 ms hold and the 300 ms edge delay feel right.
-- **Middle button** and a **wheel** on the lower screen: not asked for; **L**/**R** remain the wheel.
+- **Middle button** and a **wheel** on the lower screen: not asked for; **ZL**/**ZR** are the wheel.
 - **A drag lock** on the Pad (a drag kept across strokes without **A**): **A** does it now.
 - **The cursor on the copy**: left out (the stylus shows where it points). It might help with the Circle Pad or the Pad while the Touch tab is open.
 - **The tab is not remembered** across runs.
