@@ -6,8 +6,10 @@
  *   size=400x240
  *   logging=off
  *   passwords=off
+ *   timeout_ms=5000
  */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "config/config_file.h"
@@ -20,6 +22,24 @@ void settings_defaults(app_settings *s)
 {
 	memset(s, 0, sizeof(*s));
 	profile_size(0, &s->width, &s->height);
+	s->timeout_ms = SETTINGS_TIMEOUT_DEFAULT_MS;
+}
+
+/* A whole number of milliseconds in range into *out; false otherwise. */
+static bool parse_timeout(const char *value, u32 *out)
+{
+	char *end;
+	unsigned long ms;
+
+	if (value[0] < '0' || value[0] > '9') {
+		return false;
+	}
+	ms = strtoul(value, &end, 10);
+	if (*end != '\0' || ms < SETTINGS_TIMEOUT_MIN_MS || ms > SETTINGS_TIMEOUT_MAX_MS) {
+		return false;
+	}
+	*out = (u32)ms;
+	return true;
 }
 
 /* "on"/"off" and the like into *out; false if it is neither. */
@@ -92,6 +112,8 @@ bool settings_load(app_settings *s, const char *path, size_t *skipped)
 			ok = parse_choice(value, "on", "off", &s->logging);
 		} else if (strcmp(key, "passwords") == 0) {
 			ok = parse_choice(value, "on", "off", &s->passwords);
+		} else if (strcmp(key, "timeout_ms") == 0) {
+			ok = parse_timeout(value, &s->timeout_ms);
 		} else {
 			ok = false;
 		}
@@ -109,10 +131,11 @@ bool settings_load(app_settings *s, const char *path, size_t *skipped)
 
 bool settings_save(const app_settings *s, const char *path)
 {
-	char text[160];
-	int n = snprintf(text, sizeof(text), "# 3DS RDP settings.\ncpu=%s\nsize=%s\nlogging=%s\npasswords=%s\n",
-		s->fast_cpu ? "804" : "268", profile_size_text(s->width, s->height), s->logging ? "on" : "off",
-		s->passwords ? "on" : "off");
+	char text[192];
+	int n = snprintf(text, sizeof(text),
+		"# 3DS RDP settings.\ncpu=%s\nsize=%s\nlogging=%s\npasswords=%s\ntimeout_ms=%lu\n", s->fast_cpu ? "804" : "268",
+		profile_size_text(s->width, s->height), s->logging ? "on" : "off", s->passwords ? "on" : "off",
+		(unsigned long)s->timeout_ms);
 
 	if (n < 0 || (size_t)n >= sizeof(text)) {
 		return false;

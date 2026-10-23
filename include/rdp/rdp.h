@@ -443,29 +443,25 @@ void rdp_touch_click(rdp_button button);
 void rdp_wipe(void *buffer, size_t size);
 
 /*
- * Top-screen connection probe built on the backend (T05, T06, T07). The main loop
- * hands it the frame's input while it is active.
+ * The session controller on top of the backend (rdp_session.c). It
+ * connects to a profile (host, port, user, desktop size), asking for the
+ * password unless a saved one is used, and draws the connection on the top
+ * screen; the main loop hands it the frame's input while it is active.
  * Once the session paints, it shows the desktop on the top screen and
- * turns the 3DS buttons into pointer and keyboard input (T08).
- *
- * T13: it connects to a profile (host, port, user, desktop size) and asks
- * for the password each time. After the connection ends, A connects to the
- * same profile again.
- *
- * T19: with saved passwords on, a profile's saved password is used instead
- * of the keyboard, and a lost session is connected to again on its own a
- * few times. A saved password the host refuses is never retried.
+ * turns the 3DS buttons into pointer and keyboard input. After the
+ * connection ends, A connects to the same profile again. With saved
+ * passwords on, a lost session is connected to again on its own a few
+ * times; a saved password the host refuses is never retried.
  */
-const char *rdp_probe_backend(void);
-bool rdp_probe_active(void);
-void rdp_probe_start(const profile *target, u32 timeout_ms);
+bool rdp_session_active(void);
+void rdp_session_start(const profile *target, u32 timeout_ms);
 /*
- * Returns false once the probe has ended and the caller owns the top
+ * Returns false once the session has ended and the caller owns the top
  * screen again (it is cleared: redraw everything).
  */
-bool rdp_probe_update(u32 keys_down, u32 keys_held, u32 keys_up);
+bool rdp_session_update(u32 keys_down, u32 keys_held, u32 keys_up);
 /* Abort and clean up before the app exits. */
-void rdp_probe_shutdown(void);
+void rdp_session_shutdown(void);
 /*
  * Between connections: stop FreeRDP's log and close rdp-wlog.log, so
  * turning Logging off can delete it (T21). The next rdp_start() with

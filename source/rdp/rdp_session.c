@@ -1,32 +1,32 @@
 /*
- * RDP connection probe (T05 to T10, T13): one FreeRDP connection to a
- * connection profile, drawn on the top screen while it runs. It asks for
- * the password (and the user name, if the profile has none) first, then
- * shows the stages and the certificate prompt. Once the session paints, the top screen shows the
+ * The session controller: one FreeRDP connection to a connection profile,
+ * drawn on the top screen while it runs. It asks for the password (and the
+ * user name, if the profile has none) first, then shows the stages and the
+ * certificate prompt. Once the session paints, the top screen shows the
  * remote desktop and the buttons drive its pointer and keyboard
  * (rdp_view.c); SELECT switches to the status screen with the negotiated
  * graphics and the updates received. START (or B on the status screen)
- * disconnects. On the desktop Y switches between fit and one to one zoom
- * (T10); on the status screen Y saves a snapshot of the surface (with
- * Logging on only, T20) and X chooses how the desktop is drawn (T09). A
- * summary with timings and heap figures goes to diag; the password never
- * does. Once the connection has ended, the screen says why in plain words
- * (T13); A connects to the same profile again and B closes.
+ * disconnects. On the desktop Y switches between fit and one to one zoom;
+ * on the status screen Y saves a snapshot of the surface (with Logging on
+ * only) and X chooses how the desktop is drawn. A summary with timings and
+ * heap figures goes to diag; the password never does. Once the connection
+ * has ended, the screen says why in plain words; A connects to the same
+ * profile again and B closes.
  *
- * T19: with Passwords on (Settings), a profile's saved password is used
- * without the keyboard, and the password prompt offers Remember: the
- * password is sealed at once and saved only once the connection is made.
- * A session that ends as Connection lost is connected to again on its own,
- * with the saved password, up to RETRY_MAX times with a countdown that B
- * or START cancels; a failure to reach the host during those attempts
- * counts towards them, anything else stops them. A saved password the host
+ * With Passwords on (Settings), a profile's saved password is used without
+ * the keyboard, and the password prompt offers Remember: the password is
+ * sealed at once and saved only once the connection is made. A session
+ * that ends as Connection lost is connected to again on its own, with the
+ * saved password, up to RETRY_MAX times with a countdown that B or START
+ * cancels; a failure to reach the host during those attempts counts
+ * towards them, anything else stops them. A saved password the host
  * refuses is never tried again on its own: X forgets it and asks, A asks.
  *
- * T18: on a New 3DS a host that refuses classic graphics is connected to
- * with the graphics pipeline, and the probe turns on 804 MHz and the L2
- * cache for that session, whatever the Settings tab says; the setting is
- * back when the probe closes. Anywhere else such a host ends the connection
- * with "Host needs a New 3DS".
+ * On a New 3DS a host that refuses classic graphics is connected to with
+ * the graphics pipeline, and the session turns on 804 MHz and the L2 cache
+ * for itself, whatever the Settings tab says; the setting is back when the
+ * session closes. Anywhere else such a host ends the connection with "Host
+ * needs a New 3DS".
  */
 #include <stdarg.h>
 #include <stdio.h>
@@ -44,7 +44,7 @@
 #include "rdp_view.h"
 #include "ui/ui.h"
 
-/* Top-screen rows owned by the probe while it is active (the harness's area). */
+/* Top-screen rows owned by the session while it is active, below the status header. */
 #define ROW_FIRST 12
 #define ROW_LAST 28
 #define COLS 48
@@ -54,7 +54,7 @@ static bool s_reported;
 /* The desktop was shown once by itself; after that only SELECT switches. */
 static bool s_view_started;
 static rdp_target s_target;
-/* What the probe connected to, for A to reconnect (T13). */
+/* What the session connected to, for A to reconnect. */
 static profile s_profile;
 /* The old certificate was forgotten after a change: the next connection asks about the new one. */
 static bool s_forgot;
@@ -94,12 +94,7 @@ static u32 s_retries;
 /* When the next one starts; 0 while none is counting down. */
 static u64 s_retry_at_ms;
 
-const char *rdp_probe_backend(void)
-{
-	return rdp_backend_version();
-}
-
-bool rdp_probe_active(void)
+bool rdp_session_active(void)
 {
 	return s_active;
 }
@@ -392,7 +387,7 @@ static void sample_heap(void)
 	if (mem.heap_used > s_heap_peak) {
 		s_heap_peak = mem.heap_used;
 	}
-	/* diag samples on every stage line too; a new session peak happened during the probe. */
+	/* diag samples on every stage line too; a new session peak happened during the connection. */
 	if (mem.heap_peak > s_global_peak_start && mem.heap_peak > s_heap_peak) {
 		s_heap_peak = mem.heap_peak;
 	}
@@ -584,7 +579,7 @@ static void connect_profile(const profile *target, u32 timeout_ms, ask_mode mode
 	}
 	if (got == GOT_NOTHING) {
 		diag_logf("%s", mode == ASK_SAVED_ONLY ? "rdp: no saved password: not reconnected"
-						   : "rdp probe cancelled at credentials");
+						   : "rdp: cancelled at credentials");
 		return;
 	}
 	/* Sealed now, saved once the connection is made: never a password the host refused. */
@@ -618,7 +613,7 @@ static void connect_profile(const profile *target, u32 timeout_ms, ask_mode mode
 
 	platform_select_top();
 	clear_rows(ROW_FIRST, ROW_LAST);
-	diag_logf("rdp probe %s:%u, desktop %ux%u, %s, cpu %s, wifi %u/3", s_target.host, s_target.port,
+	diag_logf("rdp connect %s:%u, desktop %ux%u, %s, cpu %s, wifi %u/3", s_target.host, s_target.port,
 		s_target.width, s_target.height, platform_model_name(), platform_cpu_name(), (unsigned)s_wifi_start);
 
 	/* rdp_start() wipes the password; the user name is not secret. */
@@ -628,7 +623,7 @@ static void connect_profile(const profile *target, u32 timeout_ms, ask_mode mode
 	draw(&st);
 }
 
-void rdp_probe_start(const profile *target, u32 timeout_ms)
+void rdp_session_start(const profile *target, u32 timeout_ms)
 {
 	/* The user connected: the automatic attempts start again from none. */
 	s_retries = 0;
@@ -684,7 +679,7 @@ static void restore_cpu(void)
 }
 
 /* Free the finished connection's context. */
-static void close_probe(void)
+static void close_session(void)
 {
 	diag_mem mem;
 
@@ -699,14 +694,14 @@ static void close_probe(void)
 	consoleClear();
 }
 
-/* Back to the console on the top screen: the status header, then the probe's rows. */
+/* Back to the console on the top screen: the status header, then the session's rows. */
 static void show_status(void)
 {
 	rdp_view_show(false);
 	graphics_draw_status();
 }
 
-bool rdp_probe_update(u32 keys_down, u32 keys_held, u32 keys_up)
+bool rdp_session_update(u32 keys_down, u32 keys_held, u32 keys_up)
 {
 	rdp_status st;
 
@@ -770,7 +765,7 @@ bool rdp_probe_update(u32 keys_down, u32 keys_held, u32 keys_up)
 
 			s_retries++;
 			diag_logf("rdp: automatic reconnect %lu of %d", (unsigned long)s_retries, RETRY_MAX);
-			close_probe();
+			close_session();
 			graphics_draw_status();
 			connect_profile(&again, s_target.timeout_ms, ASK_SAVED_ONLY);
 			return s_active;
@@ -782,7 +777,7 @@ bool rdp_probe_update(u32 keys_down, u32 keys_held, u32 keys_up)
 			if (keys_down & KEY_X) {
 				passwords_forget(&again);
 			}
-			close_probe();
+			close_session();
 			graphics_draw_status();
 			s_retries = 0;
 			connect_profile(&again, timeout_ms, ASK_TYPE);
@@ -796,12 +791,12 @@ bool rdp_probe_update(u32 keys_down, u32 keys_held, u32 keys_up)
 			/* Reconnect: the saved password if there is one (T19), otherwise it is asked for again. */
 			profile again = s_profile;
 
-			close_probe();
+			close_session();
 			graphics_draw_status();
-			rdp_probe_start(&again, s_target.timeout_ms);
+			rdp_session_start(&again, s_target.timeout_ms);
 			return s_active;
 		} else if (keys_down & (KEY_B | KEY_START)) {
-			close_probe();
+			close_session();
 			return false;
 		}
 	} else if (keys_down & KEY_START) {
@@ -834,7 +829,7 @@ bool rdp_probe_update(u32 keys_down, u32 keys_held, u32 keys_up)
 	return true;
 }
 
-void rdp_probe_shutdown(void)
+void rdp_session_shutdown(void)
 {
 	rdp_status st;
 

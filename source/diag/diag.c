@@ -120,8 +120,8 @@ static bool open_file(void)
 	}
 
 	if (s_log != NULL) {
-		fprintf(s_log, "\n=== %s %s (%s) %s, %s (%s), cpu %s, wifi %u/3 ===\n", APP_NAME, APP_VERSION, APP_MILESTONE,
-			stamp, platform_is_new_3ds() ? "New 3DS" : "Old 3DS", platform_model_name(), platform_cpu_name(),
+		fprintf(s_log, "\n=== %s %s %s, %s (%s), cpu %s, wifi %u/3 ===\n", APP_NAME, APP_VERSION, stamp,
+			platform_is_new_3ds() ? "New 3DS" : "Old 3DS", platform_model_name(), platform_cpu_name(),
 			(unsigned)platform_wifi_bars());
 		fprintf(s_log, "mem start heap %luK arena %luK linear free %luK, heap limit %luK\n", mem.heap_used / 1024,
 			mem.heap_arena / 1024, mem.linear_free / 1024, (unsigned long)(__ctru_heap_size / 1024));

@@ -45,31 +45,31 @@ int main(int argc, char **argv)
 		down = platform_keys_down();
 
 		/* During an RDP session START disconnects instead (T08). */
-		if ((down & KEY_START) && !rdp_probe_active()) {
+		if ((down & KEY_START) && !rdp_session_active()) {
 			break;
 		}
 
-		if (rdp_probe_active()) {
-			if (!rdp_probe_update(down, platform_keys_held(), platform_keys_up())) {
+		if (rdp_session_active()) {
+			if (!rdp_session_update(down, platform_keys_held(), platform_keys_up())) {
 				graphics_draw_status();
 				ui_top_draw();
 			}
 		} else if (down & KEY_SELECT) {
-			rdp_probe_start(ui_profile(), ui_connect_timeout_ms());
+			rdp_session_start(ui_profile(), ui_connect_timeout_ms());
 		} else {
 			ui_top_update(down);
 		}
 
 		ui_update(down, platform_keys_held());
 		/* Connect on the Hosts tab (T13). */
-		if (ui_connect_requested() && !rdp_probe_active()) {
-			rdp_probe_start(ui_profile(), ui_connect_timeout_ms());
+		if (ui_connect_requested() && !rdp_session_active()) {
+			rdp_session_start(ui_profile(), ui_connect_timeout_ms());
 		}
 		diag_pump();
 		platform_end_frame();
 	}
 
-	rdp_probe_shutdown();
+	rdp_session_shutdown();
 	net_exit();
 	diag_exit();
 	platform_exit();
