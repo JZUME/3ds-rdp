@@ -235,17 +235,6 @@ The issue asks for text, scrolling and a moving window on an NLA-required host, 
 
 The table below is for a logged run, still to do, that records the figures. Make it with a `PROFILE=1` build to get `convert`.
 
-### Cost of the profiling (T25)
-
-Step 8 (dragging Notepad, slowly then quickly, for about 20 s) at 400 × 240, once with a default build and once with `PROFILE=1`, on the same console, CPU mode and host. Compare `rx` busy and the `paint` mean from `rdp profile` and `rdp time paint`; the difference is what the copy wraps and the cache trace cost.
-
-| Build | Console, CPU mode | `rx` busy | `paint` mean (us) | `rdp present` mean (us) |
-| --- | --- | --- | --- | --- |
-| `PROFILE=1` (before T25) | | | | |
-| Default (after T25) | | | | |
-
-Not measured yet: no hardware run since T25.
-
 | Item | Result |
 | --- | --- |
 | Console, CPU mode | |
@@ -267,7 +256,7 @@ Not measured yet: no hardware run since T25.
 
 ## Open items
 
-- **A logged hardware run** for the figures in the table above (the [milestone A decision](decision-milestone-a.md) is made: pass), and the [before/after cost of the profiling](#cost-of-the-profiling-t25).
+- **A logged hardware run** for the figures in the table above (the [milestone A decision](decision-milestone-a.md) is made: pass).
 - **Dirty regions:** one bounding box per frame. Done in [T09](dirty-regions-3ds.md).
 - **Zoom and pan:** larger desktops are only shown scaled to fit; reading small text at 2.5× and 3× needs a 1:1 zoom that pans with the pointer (T10).
 - **Keyboard:** the arrows, Enter and Unicode text are the only keys; no modifiers, shortcuts, function keys or Backspace on the host yet (T10–T12). Typing mistakes can only be fixed in the system keyboard before confirming.
