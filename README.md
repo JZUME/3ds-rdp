@@ -21,13 +21,26 @@ Nothing from the remote desktop is saved to the SD card in normal use. With **Lo
 
 ## Controls
 
-Add a host on the lower screen's **Hosts** tab, then press **SELECT** (or touch **Connect**) to connect. Once the desktop is shown:
+Add a host on the lower screen's **Hosts** tab, then press **SELECT** or **A** (or touch **Connect**) to connect. Before connecting:
+
+| 3DS | Does |
+| --- | --- |
+| **L** / **R**, **ZL** / **ZR** | Previous / next tab on the lower screen |
+| **↑** / **↓** | Select a host (**Hosts** tab) or a setting (**Settings** tab) |
+| **A** | Connect to the selected host, or press the selected setting (again to confirm) |
+| **←** / **→** | Step the selected setting either way (CPU, desktop size) |
+| **B** | Cancel a confirmation, or close Help |
+| **X** / **Y** | Edit the selected host's name / port |
+| **START** | Exit |
+
+Once the desktop is shown:
 
 | 3DS | Remote desktop |
 | --- | --- |
 | Circle Pad | Move the pointer |
 | **A** / **B** | Left / right button (hold to drag) |
 | **L** / **R** | Wheel up / down |
+| **ZL** / **ZR** | Previous / next tab on the lower screen (New 3DS; otherwise touch the tab bar) |
 | D-pad | Arrow keys |
 | **X** | Type text on the system keyboard (a new line is Enter) |
 | **Y** | Zoom: the whole desktop (fit) or one to one, following the pointer |

@@ -44,7 +44,7 @@ The **Hosts** tab is the first of the two lower-screen tabs shown while choosing
 | **Delete** | Remove the profile, and its saved certificate unless another profile uses the same host and port. Touch twice |
 | **Connect** | Connect, as **SELECT** does |
 
-On the top screen, **←**/**→** select the previous or next profile and **X**/**Y** edit its host and port, as in T02. The TCP probe (**A**, **R**) uses the selected profile's host and port.
+**↑**/**↓** select the previous or next profile, **A** connects to it, **B** cancels a **Forget** or **Delete** waiting for its second touch, **L**/**R** (and **ZL**/**ZR**) step through the tabs, and **X**/**Y** edit its host and port, as in T02.
 
 Host names are letters, digits, `.`, `-` and `_`, at most 63 characters: anything else (a space, `/`, `|`, a newline) is refused before it reaches a file or FreeRDP. A user name is any printable text up to 127 bytes, UTF-8 included.
 

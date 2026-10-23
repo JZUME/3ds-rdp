@@ -14,6 +14,9 @@
  * host, port or user name forgets its saved password too: it was saved
  * for those. Nothing here asks for a password.
  *
+ * Up and Down select a profile, A connects to it (as Connect does) and B
+ * cancels a Forget or Delete waiting for its second touch.
+ *
  * While a connection runs the profiles cannot be changed: the tab shows
  * them greyed out.
  */
@@ -435,6 +438,20 @@ void hosts_touch(int x, int y, int top)
 			s_list.selected = index;
 			save();
 		}
+	}
+}
+
+void hosts_buttons(u32 down)
+{
+	if (down & (KEY_DUP | KEY_DDOWN)) {
+		/* Down to the next profile, as the list shows them. */
+		ui_profile_step((down & KEY_DDOWN) ? 1 : -1);
+	} else if (down & KEY_A) {
+		press(BUTTON_CONNECT);
+	} else if ((down & KEY_B) && s_confirm != BUTTON_NONE) {
+		s_confirm = BUTTON_NONE;
+		s_note[0] = '\0';
+		changed();
 	}
 }
 

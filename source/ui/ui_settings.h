@@ -18,6 +18,12 @@ void settings_draw(u16 *fb, int top);
 /* A touch began on the tab, in screen pixels. */
 void settings_touch(int x, int y, int top);
 
+/*
+ * The frame's buttons while the tab is shown: Up and Down select a row, A
+ * presses it, Left and Right step the CPU or desktop size, B cancels.
+ */
+void settings_buttons(u32 down);
+
 /* The tab is left: Help goes back to the settings. */
 void settings_leave(void);
 
