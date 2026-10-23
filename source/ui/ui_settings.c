@@ -9,11 +9,15 @@
  *   Passwords  Off          saved passwords, encrypted (T19)
  *   Help       Show         version, model, screens and libraries
  *
- * Help replaces the rows until the screen is touched again. Passwords
- * needs a second touch either way: turning it on first says what the
- * encryption does and does not protect against, and turning it off
- * deletes every saved password. Turning Logging off needs one too: it
+ * Help replaces the rows until the screen is touched again (or A or B).
+ * Passwords needs a second touch either way: turning it on first says
+ * what the encryption does and does not protect against, and turning it
+ * off deletes every saved password. Turning Logging off needs one too: it
  * deletes the logs from the SD card (T21).
+ *
+ * The buttons work it too: Up and Down select a row, A presses it (a
+ * second A confirms), Left and Right step the CPU and the desktop size
+ * either way, and B cancels a second press being waited for.
  */
 #include <stdio.h>
 #include <string.h>
@@ -49,6 +53,7 @@
 #define COLOR_TEXT UI_RGB(240, 240, 240)
 #define COLOR_DIM UI_RGB(140, 140, 140)
 #define COLOR_OFF UI_RGB(90, 90, 90)
+#define COLOR_ROW_ON UI_RGB(40, 56, 88)
 #define COLOR_BUTTON UI_RGB(72, 72, 72)
 #define COLOR_HELP UI_RGB(40, 110, 170)
 #define COLOR_CONFIRM UI_RGB(210, 120, 30)
@@ -76,6 +81,8 @@ static char s_note[41];
  * Logging to turn it off), or ROW_COUNT.
  */
 static row s_confirm = ROW_COUNT;
+/* The row Up and Down select and A presses. */
+static row s_cursor = ROW_CPU;
 
 /* What turning Passwords on means, shown until the second touch (T19's threat model). */
 static const char *const s_password_warning[] = {
@@ -83,7 +90,7 @@ static const char *const s_password_warning[] = {
 	"from this 3DS. Safe if the SD card is",
 	"copied; NOT from anyone who has this",
 	"3DS or other homebrew on it.",
-	"Touch Passwords again to turn it on.",
+	"Press A or touch again to turn it on.",
 };
 
 /* What the logs hold and that turning Logging off deletes them (T21). */
@@ -92,7 +99,7 @@ static const char *const s_logging_warning[] = {
 	"and certificate details, never",
 	"passwords. Turning Logging off",
 	"deletes them from the SD card.",
-	"Touch Logging again to turn it off.",
+	"Press A or touch again to turn it off.",
 };
 
 static void changed(void)
@@ -234,7 +241,7 @@ static void draw_help(u16 *fb, int top)
 	HELP_LINE(COLOR_TEXT, "Passwords %s", passwords_enabled() ? "saved, encrypted" : "never saved");
 #undef HELP_LINE
 
-	ui_text(fb, LABEL_X, UI_H - 12, UI_W, "Touch to go back", COLOR_DIM);
+	ui_text(fb, LABEL_X, UI_H - 12, UI_W, "Touch or B to go back", COLOR_DIM);
 }
 
 void settings_draw(u16 *fb, int top)
@@ -253,6 +260,9 @@ void settings_draw(u16 *fb, int top)
 		u16 color = r == ROW_HELP ? COLOR_HELP : ((row)r == s_confirm ? COLOR_CONFIRM : COLOR_BUTTON);
 
 		row_rect((row)r, top, &y0, &y1);
+		if ((row)r == s_cursor) {
+			ui_fill(fb, 0, y0 - ROW_GAP / 2, UI_W, y1 + ROW_GAP / 2, COLOR_ROW_ON);
+		}
 		ui_text(fb, LABEL_X, y0 + (ROW_H - UI_CHAR_H) / 2, BUTTON_X0, s_row_names[r], COLOR_TEXT);
 		value_text((row)r, text, sizeof(text));
 		ui_fill(fb, BUTTON_X0, y0, BUTTON_X1, y1, usable ? color : COLOR_BACK);
@@ -302,7 +312,8 @@ static void logging_off(void)
 	note(diag_set_file_logging(false) ? "Logs deleted from the SD card" : "Could not delete the logs: SD card?");
 }
 
-static void press(row r)
+/* A touch or A on row r; Left and Right step the desktop size back (-1) or on (1). */
+static void press(row r, int step)
 {
 	bool confirmed = s_confirm == r;
 
@@ -323,7 +334,7 @@ static void press(row r)
 		graphics_draw_status();
 		break;
 	case ROW_DESKTOP:
-		profile_size_step(&s_settings.width, &s_settings.height, 1, false);
+		profile_size_step(&s_settings.width, &s_settings.height, step, false);
 		diag_logf("settings: desktop %s", profile_size_text(s_settings.width, s_settings.height));
 		break;
 	case ROW_LOGGING:
@@ -347,7 +358,7 @@ static void press(row r)
 		if (!confirmed) {
 			s_confirm = ROW_PASSWORDS;
 			if (passwords_enabled()) {
-				note("Touch again to delete them all");
+				note("A or touch again: delete them all");
 			}
 			return;
 		}
@@ -364,6 +375,16 @@ static void press(row r)
 	ui_top_draw();
 }
 
+/* Drop the second press Passwords or Logging waits for. */
+static void cancel(void)
+{
+	if (s_confirm != ROW_COUNT) {
+		s_confirm = ROW_COUNT;
+		s_note[0] = '\0';
+		changed();
+	}
+}
+
 void settings_touch(int x, int y, int top)
 {
 	if (s_help) {
@@ -377,16 +398,37 @@ void settings_touch(int x, int y, int top)
 
 			row_rect((row)r, top, &y0, &y1);
 			if (y >= y0 && y < y1) {
-				press((row)r);
+				s_cursor = (row)r;
+				press((row)r, 1);
 				return;
 			}
 		}
 	}
 	/* Anywhere else cancels the second touch Passwords or Logging waits for. */
-	if (s_confirm != ROW_COUNT) {
-		s_confirm = ROW_COUNT;
-		s_note[0] = '\0';
+	cancel();
+}
+
+void settings_buttons(u32 down)
+{
+	if (s_help) {
+		if (down & (KEY_A | KEY_B)) {
+			s_help = false;
+			changed();
+		}
+		return;
+	}
+	if (down & (KEY_DUP | KEY_DDOWN)) {
+		s_cursor = (row)((s_cursor + ROW_COUNT + ((down & KEY_DDOWN) ? 1 : -1)) % ROW_COUNT);
+		/* A second press waited for is for the row that was selected. */
+		cancel();
 		changed();
+	} else if (down & KEY_A) {
+		press(s_cursor, 1);
+	} else if ((down & (KEY_DLEFT | KEY_DRIGHT)) && (s_cursor == ROW_CPU || s_cursor == ROW_DESKTOP)) {
+		/* The rows with more than one value to step through; CPU has two, so either way toggles. */
+		press(s_cursor, (down & KEY_DLEFT) ? -1 : 1);
+	} else if (down & KEY_B) {
+		cancel();
 	}
 }
 
