@@ -17,10 +17,18 @@ include $(DEVKITARM)/3ds_rules
 #---------------------------------------------------------------------------------
 ifneq ($(strip $(FREERDP_PREFIX)),)
 include $(TOPDIR)/ports/freerdp/freerdp-3ds.mk
-# T08 profile: time FreeRDP's pixel copies and colour conversion (rdp_graphics.c).
-RDP_LDFLAGS	:=	-Wl,--wrap=freerdp_image_copy,--wrap=freerdp_image_copy_no_overlap
 else ifneq ($(filter-out clean toolchain-info,$(or $(MAKECMDGOALS),all)),)
 $(error The app needs FreeRDP: build it with scripts/freerdp-3ds-build.sh (BUILD_CIA=1 for the .cia))
+endif
+
+#---------------------------------------------------------------------------------
+# `make PROFILE=1` (T25): the T08/T09 measurements, left out by default. Times
+# FreeRDP's pixel copies and colour conversion by wrapping them at link time,
+# runs the bitmap cache trace and logs the profile every 10 s (rdp_graphics.c).
+#---------------------------------------------------------------------------------
+ifeq ($(strip $(PROFILE)),1)
+PROFILE_CFLAGS	:=	-DRDP_PROFILE
+RDP_LDFLAGS	:=	-Wl,--wrap=freerdp_image_copy,--wrap=freerdp_image_copy_no_overlap
 endif
 
 # T19: the system keyboard's shared memory is cleared before it is freed after a password (secret_input.c).
@@ -82,7 +90,7 @@ CFLAGS	:=	-g -Wall -Wextra -O2 -mword-relocations \
 			$(ARCH)
 
 # FreeRDP's flags first: its compat headers must precede libctru's (they #include_next it).
-CFLAGS	+=	$(FREERDP_3DS_CFLAGS) $(INCLUDE) -D__3DS__
+CFLAGS	+=	$(FREERDP_3DS_CFLAGS) $(INCLUDE) -D__3DS__ $(PROFILE_CFLAGS)
 
 CXXFLAGS	:= $(CFLAGS) -fno-rtti -fno-exceptions -std=gnu++11
 

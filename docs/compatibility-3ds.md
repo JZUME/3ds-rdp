@@ -176,7 +176,7 @@ From this change on, the log has what a matrix row needs:
 
 A graphics pipeline session (T18, GNOME) adds **two more `rdp matrix` lines**: the codec that carried most commands with its decode time per command and the frame time, and the pipeline's peak heap, the decoders' memory, the memory the codec kept and the surfaces' ([pipeline-3ds.md](pipeline-3ds.md#what-the-log-records)). The second line above then says `pipeline` instead of `classic`, or `capabilities refused` for a host that refused the client.
 
-The existing lines still give the rest: `rdp profile` (the connection thread's busy share, decode, convert, copy), `rdp present` and `rdp flush` (the main thread's cost per frame), and `rdp latency` (input to screen). CPU use in the matrix is the connection thread's `rx` busy share plus the main thread's present and flush per 16.7 ms frame; the client does not measure total CPU load.
+The existing lines still give the rest: `rdp profile` (the connection thread's busy share, paint and copy; decode and convert separately in a [`PROFILE=1` build](desktop-3ds.md#profiling-builds-t25)), `rdp present` and `rdp flush` (the main thread's cost per frame), and `rdp latency` (input to screen). CPU use in the matrix is the connection thread's `rx` busy share plus the main thread's present and flush per 16.7 ms frame; the client does not measure total CPU load.
 
 What the client cannot learn from the connection is the Windows version, edition and build: RDP does not send them. Those come from step 2.
 

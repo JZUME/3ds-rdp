@@ -55,6 +55,7 @@ Build the client, with FreeRDP:
 ```sh
 ./scripts/freerdp-3ds-build.sh              # builds 3ds-rdp.3dsx
 BUILD_CIA=1 ./scripts/freerdp-3ds-build.sh  # also builds 3ds-rdp.cia
+PROFILE=1 ./scripts/freerdp-3ds-build.sh   # with the T08/T09 profiling (docs/desktop-3ds.md#profiling-builds-t25)
 ```
 
 The script fetches the pinned FreeRDP, WinPR and OpenSSL sources and applies the patches in `ports/`. To build the `.cia`, first run `./scripts/cia-tools.sh` once to install `makerom` and `bannertool`.
