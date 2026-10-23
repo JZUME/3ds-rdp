@@ -25,7 +25,7 @@ Add a host on the lower screen's **Hosts** tab, then press **SELECT** or **A** (
 
 | 3DS | Does |
 | --- | --- |
-| **L** / **R** | Previous / next tab on the lower screen |
+| **L** / **R**, **ZL** / **ZR** | Previous / next tab on the lower screen |
 | **↑** / **↓** | Select a host (**Hosts** tab) or a setting (**Settings** tab) |
 | **A** | Connect to the selected host, or press the selected setting (again to confirm) |
 | **←** / **→** | Step the selected setting either way (CPU, desktop size) |
@@ -39,8 +39,8 @@ Once the desktop is shown:
 | --- | --- |
 | Circle Pad | Move the pointer |
 | **A** / **B** | Left / right button (hold to drag) |
-| **ZL** / **ZR** | Wheel up / down (New 3DS) |
-| **L** / **R** | Previous / next tab on the lower screen |
+| **L** / **R** | Wheel up / down |
+| **ZL** / **ZR** | Previous / next tab on the lower screen (New 3DS; otherwise touch the tab bar) |
 | D-pad | Arrow keys |
 | **X** | Type text on the system keyboard (a new line is Enter) |
 | **Y** | Zoom: the whole desktop (fit) or one to one, following the pointer |

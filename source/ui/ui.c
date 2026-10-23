@@ -10,10 +10,10 @@
  * and Logs.
  * Each change of mode goes back to the mode's first tab.
  *
- * L and R step through the tabs in either mode (during a connection ZL
- * and ZR turn the wheel instead). While choosing a host the D-pad, A and
- * B go to the tab shown too (Up and Down select a profile outside the
- * Settings tab).
+ * ZL and ZR (New 3DS) step through the tabs in either mode, and so do L
+ * and R while choosing a host (during a connection they turn the wheel).
+ * While choosing a host the D-pad, A and B go to the tab shown too (Up and
+ * Down select a profile outside the Settings tab).
  *
  * The tab bar takes the console rows above the panel (PLATFORM_TAB_ROWS),
  * so the consoles never print over it. While another tab than Logs is
@@ -254,8 +254,10 @@ void ui_update(u32 down, u32 held)
 	}
 	/* Not on the frame the mode changed: that press ended or started the connection. */
 	if (!switched) {
-		if (down & (KEY_L | KEY_R)) {
-			step_tab((down & KEY_R) ? 1 : -1);
+		u32 tab_keys = KEY_ZL | KEY_ZR | (s_session ? 0 : KEY_L | KEY_R);
+
+		if (down & tab_keys) {
+			step_tab((down & (KEY_R | KEY_ZR)) ? 1 : -1);
 		} else if (!s_session) {
 			host_buttons(down);
 		}

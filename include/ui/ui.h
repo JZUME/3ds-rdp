@@ -11,7 +11,7 @@
 
 /*
  * The lower screen (T12, T11, T13): tabs picked by touching the tab bar,
- * or with L and R.
+ * or with ZL and ZR (and L and R while choosing a host).
  * Choosing a host shows Hosts, Settings and Logs; a connection, from its
  * start until it is closed, Keys, Pad, Touch and Logs. Each change goes
  * back to the first of them.

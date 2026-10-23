@@ -866,16 +866,16 @@ static void arrow_keys(u32 down, u32 held, u32 up, u64 now)
 	}
 }
 
-/* ZL and ZR as one wheel notch up or down, repeating while held (L and R step the lower screen's tabs). */
+/* L and R as one wheel notch up or down, repeating while held (ZL and ZR step the lower screen's tabs). */
 static void wheel(u32 down, u32 held, u64 now)
 {
 	int steps = 0;
 
-	if (down & (KEY_ZL | KEY_ZR)) {
-		steps = (down & KEY_ZL) ? 1 : -1;
+	if (down & (KEY_L | KEY_R)) {
+		steps = (down & KEY_L) ? 1 : -1;
 		s_wheel_next_ms = now + WHEEL_REPEAT_DELAY_MS;
-	} else if ((held & (KEY_ZL | KEY_ZR)) && now >= s_wheel_next_ms) {
-		steps = (held & KEY_ZL) ? 1 : -1;
+	} else if ((held & (KEY_L | KEY_R)) && now >= s_wheel_next_ms) {
+		steps = (held & KEY_L) ? 1 : -1;
 		s_wheel_next_ms = now + WHEEL_REPEAT_MS;
 	}
 	if (steps != 0) {
@@ -1249,7 +1249,7 @@ void rdp_view_panel(const rdp_status *st, bool force)
 	panel_row(6, "heap %luK  %s", (unsigned long)(mem.heap_used / 1024), platform_cpu_name());
 	panel_row(7, "%s", gfx->snapshot_pending ? "writing snapshot..." : (s_note[0] ? s_note : gfx->snapshot_note));
 	if (s_shown) {
-		panel_row(8, "Pad move A/B click ZL/ZR wheel Dpad keys");
+		panel_row(8, "Pad move A/B click L/R wheel D-pad keys");
 		panel_row(9, "X type Y zoom SELECT status START end");
 	} else {
 		panel_row(8, "SELECT desktop%s", diag_file_logging() ? "  Y snapshot" : "");

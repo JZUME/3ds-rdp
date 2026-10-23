@@ -1,6 +1,6 @@
 # Interactive desktop on 3DS (T08)
 
-**Status:** Once the session paints, the remote desktop replaces the status screen on the **400 × 240 top screen**, with the remote cursor drawn over it. The Circle Pad moves the pointer, **A**/**B** are the left and right buttons (held, so drag works), **ZL**/**ZR** turn the wheel (**L**/**R** step the lower screen's tabs), the D-pad sends arrow keys, and **X** opens the system keyboard and types the text on the host. Each stage of the graphics path is timed separately (protocol, decode, colour conversion, copy, presentation), and every click or key press measures how long until the next update is on screen. On Linux the unchanged backend and view code drove a FreeRDP NLA server on loopback, under ASan and UBSan: every input type reached the X server, and the presented framebuffer matched the decoded viewport pixel for pixel outside the cursor ([below](#desktop-loopback-check)). **On a New 3DS against the Windows 11 host, the project owner found the desktop rendered correctly and every button worked as expected of an RDP client** ([run 1](#hardware-results)); a desktop larger than 400 × 240 ran off the screen. That is now fixed: larger desktops, offered in the screen's 5:3 shape up to 1200 × 720, are **scaled down to fit** ([below](#larger-desktops-fit-to-the-screen)), and a FreeRDP patch stops it allocating decoders this client never uses, which cut the loopback heap peak at 1200 × 720 from 30.7 MB to 9.9 MB. A second hardware run confirmed it, and the owner judged **milestone A passed** ([decision record](decision-milestone-a.md)). Logs from a hardware run are still needed for the timing and memory figures.
+**Status:** Once the session paints, the remote desktop replaces the status screen on the **400 × 240 top screen**, with the remote cursor drawn over it. The Circle Pad moves the pointer, **A**/**B** are the left and right buttons (held, so drag works), **L**/**R** turn the wheel (**ZL**/**ZR** on a New 3DS step the lower screen's tabs), the D-pad sends arrow keys, and **X** opens the system keyboard and types the text on the host. Each stage of the graphics path is timed separately (protocol, decode, colour conversion, copy, presentation), and every click or key press measures how long until the next update is on screen. On Linux the unchanged backend and view code drove a FreeRDP NLA server on loopback, under ASan and UBSan: every input type reached the X server, and the presented framebuffer matched the decoded viewport pixel for pixel outside the cursor ([below](#desktop-loopback-check)). **On a New 3DS against the Windows 11 host, the project owner found the desktop rendered correctly and every button worked as expected of an RDP client** ([run 1](#hardware-results)); a desktop larger than 400 × 240 ran off the screen. That is now fixed: larger desktops, offered in the screen's 5:3 shape up to 1200 × 720, are **scaled down to fit** ([below](#larger-desktops-fit-to-the-screen)), and a FreeRDP patch stops it allocating decoders this client never uses, which cut the loopback heap peak at 1200 × 720 from 30.7 MB to 9.9 MB. A second hardware run confirmed it, and the owner judged **milestone A passed** ([decision record](decision-milestone-a.md)). Logs from a hardware run are still needed for the timing and memory figures.
 **Date:** 19 October 2026
 **Issue:** [T08](https://github.com/soup-bowl/3ds-rdp/issues/8)
 **Scope:** The session surface on the full top screen, the smallest working pointer, left/right click and one keyboard path, timings for each stage, and the evidence for the milestone A decision. Dirty-region presentation and caches are T09; pan, zoom and a larger workspace are T10; the lower-screen keyboard and touch pointer are T10–T12.
@@ -68,7 +68,7 @@ About 7 MB of that is the context itself (mostly the bulk compression contexts) 
 | --- | --- | --- |
 | Circle Pad | Pointer move (absolute, desktop pixels) | Relative motion with a squared response: about 7 pixels a frame at full tilt, single pixels at small tilts. A dead zone of 16 |
 | **A** / **B** | Left / right button down while held, up when released | So holding **A** and moving drags |
-| **ZL** / **ZR** | Wheel one notch up / down (120) | Repeats every 100 ms after 400 ms held |
+| **L** / **R** | Wheel one notch up / down (120) | Repeats every 100 ms after 400 ms held |
 | D-pad | Arrow key down, repeats, up (scancodes, extended) | Repeats every 50 ms after 500 ms held, as a PC keyboard would |
 | **X** | System keyboard; the text is sent as Unicode key events, a new line as Enter (scancode) | Up to 128 characters. Blocks the main thread while open; the session keeps running. The text is never logged, only its length |
 | **Y** | Snapshot (as T07) | |
@@ -170,7 +170,7 @@ present 377 us (max 3491) flush 250
 input->screen 34 ms (mean 42, n 11)
 heap 14612K  804 MHz + L2
 typed 3 characters
-Pad move A/B click ZL/ZR wheel Dpad keys
+Pad move A/B click L/R wheel D-pad keys
 X type Y snap SELECT status START end
 ```
 
@@ -215,7 +215,7 @@ The issue asks for text, scrolling and a moving window on an NLA-required host, 
 4. **Desktop:** the desktop should replace the status screen when the first update arrives. Note whether the taskbar, icons and text are legible at 400 × 240.
 5. **Pointer and clicks:** move the cursor over the taskbar with the Circle Pad (hover highlights should follow). Click the Start button with **A** (the menu opens) and again (it closes). Do this **five times** on the Start button: each click is a latency probe. Right-click the desktop with **B**: the context menu opens; close it with a left click elsewhere.
 6. **Text:** click the Start button, press **X**, type `notepad` and a new line on the system keyboard, and confirm. Notepad should open. In Notepad press **X** and type two or three lines of text (use new lines). Check the text appears and is readable. Move the caret with the D-pad.
-7. **Scrolling:** in Notepad type (or paste) enough lines to scroll, or open Settings. Scroll with **ZL**/**ZR**, single notches and held. Also drag the scroll bar with **A** held.
+7. **Scrolling:** in Notepad type (or paste) enough lines to scroll, or open Settings. Scroll with **L**/**R**, single notches and held. Also drag the scroll bar with **A** held.
 8. **Moving window:** drag Notepad by its title bar with **A** held and the Circle Pad, slowly and then quickly. Watch whether the window follows and whether the screen keeps up.
 9. Press **Y** once with Notepad open. Press **SELECT** to look at the status screen, **SELECT** again to go back.
 10. Press **START** to disconnect (`disconnected by user`), then **A** to close.
