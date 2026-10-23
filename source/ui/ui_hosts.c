@@ -32,7 +32,6 @@
 #include "ui/ui.h"
 #include "ui_draw.h"
 #include "ui_hosts.h"
-#include "ui_top.h"
 
 #define ROW_H 18
 #define LIST_Y 2   /* below the tab bar */
@@ -101,7 +100,7 @@ static void save(void)
 		note("Could not save to the SD card");
 	}
 	/* The top screen shows the selected profile too. */
-	if (!rdp_probe_active()) {
+	if (!rdp_session_active()) {
 		ui_top_draw();
 	}
 	changed();
@@ -109,28 +108,12 @@ static void save(void)
 
 void hosts_init(void)
 {
-	const char *legacy_host = "";
-	u16 legacy_port = 0;
 	size_t skipped = 0;
 	bool found = profile_list_load(&s_list, PROFILES_PATH, &skipped);
 
 	if (found) {
 		diag_logf("hosts: %lu profile%s%s", (unsigned long)s_list.count, s_list.count == 1 ? "" : "s",
 			skipped ? ", invalid entries skipped" : "");
-	} else {
-		/* Before T13 the T02 harness kept one host and port in net-test.cfg. */
-		top_legacy_target(&legacy_host, &legacy_port);
-	}
-	if (!found && legacy_host[0] != '\0') {
-		profile p;
-
-		profile_defaults(&p);
-		snprintf(p.host, sizeof(p.host), "%s", legacy_host);
-		p.port = legacy_port;
-		if (profile_list_add(&s_list, &p)) {
-			diag_logf("hosts: first profile from %s", TOP_CONFIG_PATH);
-			save();
-		}
 	}
 	/* Saved passwords for profiles that are gone are dropped. */
 	passwords_init(ui_settings()->passwords, &s_list);
@@ -310,7 +293,7 @@ static void press(button b)
 	profile *p = selected();
 	profile edited;
 
-	if (rdp_probe_active()) {
+	if (rdp_session_active()) {
 		note("Connected: disconnect first (START)");
 		return;
 	}
@@ -374,7 +357,7 @@ static void button_rect(button b, int top, int *x0, int *y0, int *x1, int *y1)
 
 void hosts_draw(u16 *fb, int top)
 {
-	bool active = rdp_probe_active();
+	bool active = rdp_session_active();
 	char text[48];
 	char fp[RDP_FINGERPRINT_MAX];
 
@@ -445,7 +428,7 @@ void hosts_touch(int x, int y, int top)
 		s_note[0] = '\0';
 		changed();
 	}
-	if (y >= top + LIST_Y && y < top + LIST_Y + PROFILE_MAX * ROW_H && !rdp_probe_active()) {
+	if (y >= top + LIST_Y && y < top + LIST_Y + PROFILE_MAX * ROW_H && !rdp_session_active()) {
 		size_t index = (size_t)((y - top - LIST_Y) / ROW_H);
 
 		if (index < s_list.count && index != s_list.selected) {
@@ -457,7 +440,7 @@ void hosts_touch(int x, int y, int top)
 
 u32 hosts_generation(void)
 {
-	return s_generation * 2 + (rdp_probe_active() != s_drawn_active ? 1 : 0);
+	return s_generation * 2 + (rdp_session_active() != s_drawn_active ? 1 : 0);
 }
 
 /* --- Public (ui/ui.h) -------------------------------------------------------- */
@@ -479,7 +462,7 @@ size_t ui_profile_count(void)
 
 void ui_profile_step(int step)
 {
-	if (s_list.count < 2 || rdp_probe_active()) {
+	if (s_list.count < 2 || rdp_session_active()) {
 		return;
 	}
 	s_list.selected = (s_list.selected + s_list.count + (step < 0 ? s_list.count - 1 : 1)) % s_list.count;
@@ -492,7 +475,7 @@ void ui_profile_edit_host(void)
 	profile *p = selected();
 	profile edited;
 
-	if (rdp_probe_active()) {
+	if (rdp_session_active()) {
 		return;
 	}
 	if (p == NULL) {
@@ -511,7 +494,7 @@ void ui_profile_edit_port(void)
 	profile *p = selected();
 	profile edited;
 
-	if (rdp_probe_active() || p == NULL) {
+	if (rdp_session_active() || p == NULL) {
 		return;
 	}
 	edited = *p;

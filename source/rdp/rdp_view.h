@@ -5,7 +5,7 @@
  * Desktop view (T08, T09, T10, T11): the session's viewport on the top
  * screen, the 3DS buttons and the lower-screen pointer (rdp_touch_*() in
  * rdp/rdp.h) as pointer and keyboard input, and the session panel on the
- * bottom screen. Main thread only; rdp_probe.c drives it.
+ * bottom screen. Main thread only; rdp_session.c drives it.
  */
 
 #include "rdp/rdp.h"

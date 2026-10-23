@@ -9,7 +9,7 @@
 
 | Area | Before | T13 |
 | --- | --- | --- |
-| Target | One host and port in `net-test.cfg` (T02 harness), desktop size chosen with **←**/**→** for the run | Up to six profiles in `profiles.cfg`: host, port, user name (optional) and desktop size. The first one is made from `net-test.cfg` once |
+| Target | One host and port in `net-test.cfg` (T02 harness), desktop size chosen with **←**/**→** for the run | Up to six profiles in `profiles.cfg`: host, port, user name (optional) and desktop size. The first one was made from `net-test.cfg` once (dropped in T27) |
 | Credentials | User name and password asked for at every connection; the user name remembered in memory | The profile's user name is used and only the password is asked for (both if the profile has no user name). Passwords are still never stored (T19 adds an opt-in, encrypted, [elsewhere](credentials-3ds.md)) |
 | Certificate callback | `VerifyCertificateEx` with FreeRDP's fingerprint, and a mismatch flag | `VerifyX509Certificate` with the PEM of the certificate and its chain, which the client checks again with OpenSSL ([`rdp_cert.c`](../source/rdp/rdp_cert.c)) |
 | Prompt | Host, CN, issuer, fingerprint, mismatch. **A** until exit, **B** reject | Also why it is not trusted, the validity dates (with the 3DS's own date when they are the problem). **A** until exit, **X** accept and save, **B** reject |
@@ -180,7 +180,7 @@ The logs are written only with **Logging** on (Settings tab; off by default). [T
 | `source/rdp/rdp_trust.c` | The decision rules, the certificates accepted for this run, the saved ones (thread-safe). In both builds |
 | `source/rdp/rdp_cert.c` | The OpenSSL check: fingerprint, names, dates, every verification error. FreeRDP build only |
 | `source/rdp/rdp_client.c` | `VerifyX509Certificate`, `ca-certs.pem`, the outcome categories |
-| `source/rdp/rdp_probe.c` | The prompt, the outcome screen, **Y** forget and **A** reconnect |
+| `source/rdp/rdp_session.c` | The prompt, the outcome screen, **Y** forget and **A** reconnect |
 | `source/ui/ui_hosts.c` | The Hosts tab |
 | `source/diag/net_harness.c` | The TCP probe now uses the selected profile |
 
@@ -227,7 +227,7 @@ The sandbox's own `HTTPS_PROXY` and `SSL_CERT_FILE` had to be unset for the chec
 ## Hardware test procedure
 
 1. Build with `scripts/freerdp-3ds-build.sh` (or the `freerdp-3ds` CI artifact) and copy `3ds-rdp.3dsx` to `sdmc:/3ds/`. Use the Windows host from T06 with its default self-signed certificate. Delete `known-hosts` from `sdmc:/3ds/3ds-rdp/` if it exists.
-2. Start the app: the Hosts tab. If `net-test.cfg` had a host, it is the first profile. Otherwise touch **New** and type the host's IP, then the user name. Check **Size** cycles and **Port** edits.
+2. Start the app: the Hosts tab. Touch **New** and type the host's IP, then the user name. Check **Size** cycles and **Port** edits.
 3. **Self-signed:** **Connect**, type the password. The prompt should say `self-signed, name mismatch` (connecting by IP), with the dates and the fingerprint (compare it with the host's). Press **A**. Session; **START**; the screen says `Session ended`. Press **A**: only the password is asked for, and no prompt.
 4. **Saved:** restart the app, connect, press **X** at the prompt. The Hosts tab shows `cert saved`. Restart the app, connect: no prompt, `cert saved certificate`. Check `known-hosts` on a PC: one line, no secrets.
 5. **Wrong password:** connect with a wrong password: `Wrong user name or password`. Then **A** and the right password: session.

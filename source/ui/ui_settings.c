@@ -129,6 +129,11 @@ const app_settings *ui_settings(void)
 	return &s_settings;
 }
 
+u32 ui_connect_timeout_ms(void)
+{
+	return s_settings.timeout_ms;
+}
+
 void ui_profile_desktop(const profile *p, u16 *width, u16 *height)
 {
 	if (p->width == 0 && p->height == 0) {
@@ -155,9 +160,9 @@ const char *ui_profile_size_name(const profile *p)
 
 void settings_log(void)
 {
-	diag_logf("settings: %s, cpu %s, desktop %s, log %s, passwords %s", s_loaded ? "loaded" : "defaults",
-		platform_cpu_name(), profile_size_text(s_settings.width, s_settings.height), s_settings.logging ? "on" : "off",
-		s_settings.passwords ? "on" : "off");
+	diag_logf("settings: %s, cpu %s, desktop %s, log %s, passwords %s, connect timeout %lums",
+		s_loaded ? "loaded" : "defaults", platform_cpu_name(), profile_size_text(s_settings.width, s_settings.height),
+		s_settings.logging ? "on" : "off", s_settings.passwords ? "on" : "off", (unsigned long)s_settings.timeout_ms);
 	if (s_skipped > 0) {
 		diag_logf("settings: %lu invalid lines skipped", (unsigned long)s_skipped);
 	}
@@ -208,7 +213,6 @@ static void draw_help(u16 *fb, int top)
 	} while (0)
 
 	HELP_LINE(COLOR_TEXT, "%s %s", APP_NAME, APP_VERSION);
-	HELP_LINE(COLOR_DIM, "%s", APP_MILESTONE);
 	y += HELP_LINE_H / 2;
 	HELP_LINE(COLOR_TEXT, "Model    %s", platform_is_new_3ds() ? "New 3DS" : "Old 3DS");
 	HELP_LINE(COLOR_TEXT, "CPU      %s", platform_cpu_name());
@@ -216,7 +220,7 @@ static void draw_help(u16 *fb, int top)
 	HELP_LINE(COLOR_TEXT, "Desktop  %s unless a profile says", profile_size_text(s_settings.width, s_settings.height));
 	y += HELP_LINE_H / 2;
 	HELP_LINE(COLOR_TEXT, "Libraries");
-	HELP_LINE(COLOR_DIM, " %s", rdp_probe_backend());
+	HELP_LINE(COLOR_DIM, " %s", rdp_backend_version());
 #ifdef _NEWLIB_VERSION
 	HELP_LINE(COLOR_DIM, " GCC %s, newlib %s", __VERSION__, _NEWLIB_VERSION);
 #else

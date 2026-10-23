@@ -163,8 +163,8 @@ Every session: `HYBRID (CredSSP)`, 1200 × 720 at 16 bpp, classic (surface comma
 
 From this change on, the log has what a matrix row needs:
 
-- **Log header:** console family and exact model from the system settings, CPU mode, Wi-Fi bars at start, and the heap limit (`=== 3DS RDP 1a2b3c4 (T14 compatibility) …, New 3DS (New 2DS XL), cpu 804 MHz + L2, wifi 3/3 ===`).
-- **Each connection's first line:** model, CPU mode and Wi-Fi bars (`rdp probe 192.168.1.15:3389, desktop 400x240, New 2DS XL, cpu 804 MHz + L2, wifi 3/3`).
+- **Log header:** console family and exact model from the system settings, CPU mode, Wi-Fi bars at start, and the heap limit (`=== 3DS RDP 1a2b3c4 …, New 3DS (New 2DS XL), cpu 804 MHz + L2, wifi 3/3 ===`).
+- **Each connection's first line:** model, CPU mode and Wi-Fi bars (`rdp connect 192.168.1.15:3389, desktop 400x240, New 2DS XL, cpu 804 MHz + L2, wifi 3/3`).
 - **At the end of each connection, two `rdp matrix` lines**, after the existing summary:
 
   ```

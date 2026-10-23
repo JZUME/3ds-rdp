@@ -22,7 +22,7 @@ Run it in the devkitARM toolchain, with the same requirements as the [WinPR buil
 2. Exports the pristine FreeRDP checkout **without `winpr/`** into `.freerdp/3ds/src/freerdp-core` and applies [`ports/freerdp/patches/`](../ports/freerdp/patches).
 3. Configures FreeRDP with devkitPro's `3DS.cmake` and [`cmake/freerdp-3ds.cmake`](../cmake/freerdp-3ds.cmake): the WinPR 3DS cache (the T03 profile plus the 3DS overrides) and `FREERDP_UNIFIED_BUILD=OFF`, so FreeRDP finds the installed 3DS WinPR with `find_package(WinPR)`. The WinPR port and its probe results are therefore used once, and FreeRDP's own copy of WinPR cannot be picked up by accident.
 4. Builds and installs `libfreerdp3.a` and `libfreerdp-client3.a` under `.freerdp/3ds/install/freerdp`.
-5. Runs `make clean` and `make` for the app with `FREERDP_PREFIX`, `WINPR_PREFIX`, `OPENSSL_PREFIX` and `COMPAT_INCLUDE`. The app Makefile then includes [`ports/freerdp/freerdp-3ds.mk`](../ports/freerdp/freerdp-3ds.mk) and builds `source/rdp/rdp_client.c` and `rdp_probe.c`.
+5. Runs `make clean` and `make` for the app with `FREERDP_PREFIX`, `WINPR_PREFIX`, `OPENSSL_PREFIX` and `COMPAT_INCLUDE`. The app Makefile then includes [`ports/freerdp/freerdp-3ds.mk`](../ports/freerdp/freerdp-3ds.mk) and builds `source/rdp/rdp_client.c` and `rdp_session.c`.
 6. Checks that the weakly referenced symbols ([T04](winpr-3ds.md#linking-against-the-3ds-build)) and the FreeRDP core (`freerdp_connect`, `nla_client_begin`, `freerdp_tls_connect`, `SSL_connect`, `gdi_init`) are in `3ds-rdp.elf`, then prints library sizes and a `--gc-sections` size report.
 
 This script is the only way to build the app: since [T26](https://github.com/soup-bowl/3ds-rdp/issues/53) a plain `make` stops with a message pointing to it. A clean run of the script takes about 95 s on a 4-core container, about 30 s when OpenSSL is reused. CI runs it in [`.github/workflows/freerdp-3ds.yml`](../.github/workflows/freerdp-3ds.yml), which replaces the T04 workflow, and uploads both `.3dsx` files, the map files and the report.
@@ -96,7 +96,7 @@ FreeRDP needed two source patches (0003 came with T08, 0004 with T18) and a few 
 | File | Role |
 | --- | --- |
 | [`rdp_client.c`](../source/rdp/rdp_client.c) | Client entry point, settings, callbacks, connection thread. Uses only FreeRDP, WinPR, `diag` and `net_tcp_connect()`. |
-| [`rdp_probe.c`](../source/rdp/rdp_probe.c) | The **SELECT** probe: draws stages and the certificate prompt on the top screen, takes input, writes the summary. |
+| [`rdp_session.c`](../source/rdp/rdp_session.c) | The session controller: draws stages and the certificate prompt on the top screen, takes input, writes the summary. |
 | [`include/rdp/rdp.h`](../include/rdp/rdp.h) | The interface between them and `main.c`. |
 
 ### Entry point and settings

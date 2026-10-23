@@ -325,6 +325,7 @@ static void test_settings(void)
 	CHECK(!settings_load(&s, SETTINGS_FILE, &skipped));
 	CHECK(skipped == 0);
 	CHECK(!s.fast_cpu && !s.logging && !s.passwords && s.width == 400 && s.height == 240);
+	CHECK(s.timeout_ms == SETTINGS_TIMEOUT_DEFAULT_MS);
 
 	/* Hand-edited: bad values keep their defaults, the default size is not a default here. */
 	write_file(SETTINGS_FILE, "# comment\ncpu = 804\nlogging=sometimes\nsize=default\nlogging=on\ncolour=blue\nnonsense\n");
@@ -336,8 +337,8 @@ static void test_settings(void)
 	s.width = 1000;
 	s.height = 600;
 	CHECK(settings_save(&s, SETTINGS_FILE));
-	CHECK(strcmp(read_file(SETTINGS_FILE), "# 3DS RDP settings.\ncpu=804\nsize=1000x600\nlogging=on\npasswords=off\n") ==
-		0);
+	CHECK(strcmp(read_file(SETTINGS_FILE),
+			  "# 3DS RDP settings.\ncpu=804\nsize=1000x600\nlogging=on\npasswords=off\ntimeout_ms=5000\n") == 0);
 	CHECK(settings_load(&again, SETTINGS_FILE, &skipped) && skipped == 0);
 	CHECK(memcmp(&again, &s, sizeof(s)) == 0);
 	CHECK(!exists(SETTINGS_FILE ".tmp"));
@@ -349,6 +350,16 @@ static void test_settings(void)
 	CHECK(strstr(read_file(SETTINGS_FILE), "\npasswords=on\n") != NULL);
 	write_file(SETTINGS_FILE, "passwords=yes\n");
 	CHECK(settings_load(&s, SETTINGS_FILE, &skipped) && skipped == 1 && !s.passwords);
+
+	/* The connect timeout: only whole milliseconds in range; anything else keeps 5 s. */
+	write_file(SETTINGS_FILE, "timeout_ms=12000\n");
+	CHECK(settings_load(&s, SETTINGS_FILE, &skipped) && skipped == 0 && s.timeout_ms == 12000);
+	CHECK(settings_save(&s, SETTINGS_FILE));
+	CHECK(strstr(read_file(SETTINGS_FILE), "\ntimeout_ms=12000\n") != NULL);
+	write_file(SETTINGS_FILE, "timeout_ms=500\ntimeout_ms=30000\n");
+	CHECK(settings_load(&s, SETTINGS_FILE, &skipped) && skipped == 0 && s.timeout_ms == 30000);
+	write_file(SETTINGS_FILE, "timeout_ms=499\ntimeout_ms=30001\ntimeout_ms=5s\ntimeout_ms=-1\ntimeout_ms=\n");
+	CHECK(settings_load(&s, SETTINGS_FILE, &skipped) && skipped == 5 && s.timeout_ms == SETTINGS_TIMEOUT_DEFAULT_MS);
 }
 
 /* --- Atomic writes ---------------------------------------------------------- */

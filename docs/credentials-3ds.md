@@ -103,7 +103,7 @@ An optional PIN mixed into the key would protect against someone holding the con
 | `include/rdp/passwords.h`, `source/rdp/rdp_passwords.c` | The app's rules: on and off, load and check at start, hold and commit, forget, the key from the console secret for each use |
 | `source/platform/platform.c` | `platform_console_secret()`: `CFGU_GenHashConsoleUnique()` |
 | `source/platform/secret_input.c`, `Makefile` | The keyboard memory wipe (`--wrap=memalign,--wrap=free`) |
-| `source/rdp/rdp_probe.c` | Saved password, **Remember**, commit after connecting, the countdown and the refusal rules |
+| `source/rdp/rdp_session.c` | Saved password, **Remember**, commit after connecting, the countdown and the refusal rules |
 | `source/ui/ui_settings.c`, `source/ui/ui_hosts.c` | **Passwords** on the Settings tab; **pw saved**, **Forget**, and forgetting on delete and edits on the Hosts tab |
 
 ## Host test
