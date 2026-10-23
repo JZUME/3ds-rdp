@@ -4,8 +4,13 @@
  * T18, whose decoding is in rdp_pipeline.c), the GDI surface, the 400 x 240
  * viewport (the surface scaled down to fit if it is larger, or a window of
  * it one to one: rdp/layout.h) and the tiles of it that changed,
- * pointer shapes, update counts, the bitmap cache trace, BMP snapshots, and
- * the timings of each step.
+ * pointer shapes, update counts, BMP snapshots, and the timings of each
+ * step.
+ *
+ * Built with RDP_PROFILE (`make PROFILE=1`, T25), it also times FreeRDP's
+ * pixel copies, runs the bitmap cache trace and logs the profile every
+ * PERF_LOG_MS: the T08 and T09 measurements, left out by default because
+ * they cost the connection thread time on every update.
  *
  * Threads: rdp_graphics_reset() runs on the main thread before a connection
  * starts. rdp_graphics_get(), rdp_request_snapshot(), the viewport, cursor
@@ -36,18 +41,22 @@
 /* Cached pointer shapes; the host may lower it. Windows asks for 25. */
 #define RDP_POINTER_CACHE 25
 
+#ifdef RDP_PROFILE
 /* How often the connection thread logs its profile during a session. */
 #define PERF_LOG_MS 10000
+#endif
 
 /* A latency probe with no viewport update for this long is given up. */
 #define MARKER_TIMEOUT_US 3000000
 
+#ifdef RDP_PROFILE
 /*
  * Bitmap cache trace (T09): a direct-mapped table of the hashes of recent
  * bitmap rectangles, about as many entries as the first two bitmap cache
  * cells FreeRDP offers by default (600 each). A power of two.
  */
 #define BITMAP_TRACE_SLOTS 1024
+#endif
 
 /* Update counters looked up by name once per session: the indices are FreeRDP's. */
 #define STATS_SET_MAX 64
@@ -102,14 +111,18 @@ static u32 s_position_generation;
 /* Profile (T08): the current update, and the figures at the last periodic log line. */
 static u64 s_paint_start_us;
 static bool s_in_paint;
+#ifdef RDP_PROFILE
 static u64 s_convert_us;
 static rdp_perf s_perf_logged;
 static u32 s_frames_logged;
 static u64 s_perf_log_ms;
+#endif
 
-/* Bitmap cache trace (T09); connection thread only, the counts are in s_status. */
 static pBitmapUpdate s_gdi_bitmap_update;
+#ifdef RDP_PROFILE
+/* Bitmap cache trace (T09); connection thread only, the counts are in s_status. */
 static u32 s_bitmap_seen[BITMAP_TRACE_SLOTS];
+#endif
 
 static u32 since(u64 start)
 {
@@ -152,8 +165,10 @@ void rdp_graphics_reset(void)
 	unlock();
 
 	s_in_paint = false;
+#ifdef RDP_PROFILE
 	memset(&s_perf_logged, 0, sizeof(s_perf_logged));
 	s_frames_logged = 0;
+#endif
 	rdp_pipeline_reset();
 }
 
@@ -477,7 +492,9 @@ static BOOL rdp_begin_paint(rdpContext *context)
 {
 	(void)context;
 	s_paint_start_us = diag_now_us();
+#ifdef RDP_PROFILE
 	s_convert_us = 0;
+#endif
 	s_in_paint = true;
 	return TRUE;
 }
@@ -497,7 +514,9 @@ static BOOL rdp_end_paint(rdpContext *context)
 	bool first;
 	u64 now = diag_now_us();
 	u64 paint_us = s_in_paint ? now - s_paint_start_us : 0;
+#ifdef RDP_PROFILE
 	u64 convert_us = s_convert_us;
+#endif
 	bool painted = s_in_paint;
 	u64 copy_start;
 
@@ -535,7 +554,9 @@ static BOOL rdp_end_paint(rdpContext *context)
 	time_add(&s_status.perf.copy, diag_now_us() - copy_start);
 	if (painted) {
 		time_add(&s_status.perf.paint, paint_us);
+#ifdef RDP_PROFILE
 		time_add(&s_status.perf.convert, convert_us);
+#endif
 	}
 
 	first = s_status.frames == 0;
@@ -674,8 +695,9 @@ static BOOL rdp_desktop_resize(rdpContext *context)
 	return s_status.pipeline || ensure_planar(context) ? TRUE : FALSE;
 }
 
-/* --- Bitmap cache trace (T09) -------------------------------------------- */
+/* --- Bitmap updates and the cache trace (T09) ---------------------------- */
 
+#ifdef RDP_PROFILE
 /* FNV-1a over a rectangle's compressed data and its shape: equal hashes are taken to be equal bitmaps. */
 static u32 bitmap_hash(const BITMAP_DATA *bitmap)
 {
@@ -691,9 +713,11 @@ static u32 bitmap_hash(const BITMAP_DATA *bitmap)
 	/* 0 marks an empty slot. */
 	return hash != 0 ? hash : 1;
 }
+#endif
 
 /*
- * Every bitmap update passes through here to the GDI. Each rectangle whose
+ * Every bitmap update passes through here to the GDI, which needs planar set
+ * up for 32 bpp. With RDP_PROFILE, each rectangle whose
  * data matches one still in the table is a repeat: with a bitmap cache the
  * host could have sent a MemBlt order of a few bytes instead. The table is
  * small and direct-mapped, so this undercounts what a large cache would
@@ -702,14 +726,18 @@ static u32 bitmap_hash(const BITMAP_DATA *bitmap)
  */
 static BOOL rdp_bitmap_update(rdpContext *context, const BITMAP_UPDATE *update)
 {
+#ifdef RDP_PROFILE
 	u32 bytes = 0;
 	u32 repeats = 0;
 	u32 repeat_bytes = 0;
+#endif
 
 	for (u32 i = 0; i < update->number; i++) {
 		const BITMAP_DATA *bitmap = &update->rectangles[i];
+#ifdef RDP_PROFILE
 		u32 hash;
 		u32 *slot;
+#endif
 
 		if (bitmap->bitmapDataStream == NULL) {
 			continue;
@@ -718,6 +746,7 @@ static BOOL rdp_bitmap_update(rdpContext *context, const BITMAP_UPDATE *update)
 		if (bitmap->bitsPerPixel == 32 && !ensure_planar(context)) {
 			return FALSE;
 		}
+#ifdef RDP_PROFILE
 		hash = bitmap_hash(bitmap);
 		slot = &s_bitmap_seen[hash & (BITMAP_TRACE_SLOTS - 1)];
 		bytes += bitmap->bitmapLength;
@@ -726,14 +755,17 @@ static BOOL rdp_bitmap_update(rdpContext *context, const BITMAP_UPDATE *update)
 			repeat_bytes += bitmap->bitmapLength;
 		}
 		*slot = hash;
+#endif
 	}
 
+#ifdef RDP_PROFILE
 	lock();
 	s_status.bitmap_rects += update->number;
 	s_status.bitmap_bytes += bytes;
 	s_status.bitmap_repeats += repeats;
 	s_status.bitmap_repeat_bytes += repeat_bytes;
 	unlock();
+#endif
 	return s_gdi_bitmap_update != NULL ? s_gdi_bitmap_update(context, update) : TRUE;
 }
 
@@ -932,6 +964,7 @@ bool rdp_pointer_moved(u32 *generation, u16 *x, u16 *y)
 
 /* --- Profile ------------------------------------------------------------- */
 
+#ifdef RDP_PROFILE
 /*
  * FreeRDP's own pixel copies and colour conversions (freerdp_image_copy and
  * freerdp_image_copy_no_overlap) are timed by wrapping them at link time
@@ -981,6 +1014,7 @@ BOOL __wrap_freerdp_image_copy_no_overlap(BYTE *pDstData, DWORD DstFormat, UINT3
 	}
 	return ok;
 }
+#endif
 
 void rdp_graphics_time_rx(u32 us)
 {
@@ -1040,6 +1074,7 @@ static u32 share(u64 us, u32 interval_ms)
 	return interval_ms == 0 ? 0 : (u32)(us / interval_ms);
 }
 
+#ifdef RDP_PROFILE
 /* One line every PERF_LOG_MS: what the connection thread did since the last one. */
 static void log_perf(bool final)
 {
@@ -1071,6 +1106,7 @@ static void log_perf(bool final)
 		(unsigned long)ms_of(delta.convert.total_us), (unsigned long)ms_of(delta.copy.total_us),
 		(unsigned long)delta.send.count, (unsigned long)(mem.heap_used / 1024));
 }
+#endif
 
 static void log_timing(const char *name, const rdp_timing *timing)
 {
@@ -1106,7 +1142,9 @@ bool rdp_graphics_start(freerdp *instance)
 		s_gdi_bitmap_update = context->update->BitmapUpdate;
 		context->update->BitmapUpdate = rdp_bitmap_update;
 	}
+#ifdef RDP_PROFILE
 	memset(s_bitmap_seen, 0, sizeof(s_bitmap_seen));
+#endif
 
 	memset(&pointer, 0, sizeof(pointer));
 	pointer.size = sizeof(pointer);
@@ -1132,7 +1170,9 @@ bool rdp_graphics_start(freerdp *instance)
 	}
 
 	s_active_ms = diag_now_ms();
+#ifdef RDP_PROFILE
 	s_perf_log_ms = s_active_ms;
+#endif
 	lock();
 	s_status.active = true;
 	s_status.classic = classic;
@@ -1354,14 +1394,15 @@ static void apply_zoom(rdpContext *context)
 void rdp_graphics_poll(rdpContext *context)
 {
 	bool requested;
-	u64 now = diag_now_ms();
 
 	apply_zoom(context);
-	if (s_status.active && now - s_perf_log_ms >= PERF_LOG_MS) {
-		s_perf_log_ms = now;
+#ifdef RDP_PROFILE
+	if (s_status.active && diag_now_ms() - s_perf_log_ms >= PERF_LOG_MS) {
+		s_perf_log_ms = diag_now_ms();
 		log_perf(false);
 		rdp_pipeline_log(false);
 	}
+#endif
 
 	lock();
 	requested = s_snapshot_requested;
@@ -1401,21 +1442,26 @@ void rdp_graphics_finish(rdpContext *context)
 	diag_logf("rdp gfx: %lu rects, %lu outside the surface; %lu pointer shapes, %lu not decoded",
 		(unsigned long)st.rects, (unsigned long)st.rects_clipped, (unsigned long)st.pointer_shapes,
 		(unsigned long)st.pointer_errors);
+#ifdef RDP_PROFILE
 	diag_logf("rdp cache trace: %lu bitmap rects, %lu KB; %lu repeated a recent one (%lu KB, %lu%% of bytes)",
 		(unsigned long)st.bitmap_rects, (unsigned long)(st.bitmap_bytes / 1024), (unsigned long)st.bitmap_repeats,
 		(unsigned long)(st.bitmap_repeat_bytes / 1024),
 		(unsigned long)(st.bitmap_bytes ? (u64)st.bitmap_repeat_bytes * 100 / st.bitmap_bytes : 0));
 
 	log_perf(true);
+#endif
 	rdp_graphics_get(&st);
 	log_timing("rx", &st.perf.rx);
 	log_timing("paint", &st.perf.paint);
+#ifdef RDP_PROFILE
 	log_timing("convert", &st.perf.convert);
+#endif
 	log_timing("copy", &st.perf.copy);
 	log_timing("send", &st.perf.send);
 	if (st.perf.zoom.count != 0) {
 		log_timing("zoom", &st.perf.zoom);
 	}
+#ifdef RDP_PROFILE
 	diag_logf("rdp profile over %lu ms: rx %lu.%lu%% busy; decode %lu ms, convert %lu ms, copy %lu ms; "
 		  "%lu input sent, %lu refused, %lu dropped",
 		(unsigned long)st.perf.session_ms, (unsigned long)(share(st.perf.rx.total_us, st.perf.session_ms) / 10),
@@ -1424,6 +1470,16 @@ void rdp_graphics_finish(rdpContext *context)
 		(unsigned long)ms_of(st.perf.convert.total_us), (unsigned long)ms_of(st.perf.copy.total_us),
 		(unsigned long)st.perf.send.count, (unsigned long)st.perf.send_errors,
 		(unsigned long)st.perf.input_dropped);
+#else
+	/* Without the copy wraps, convert is not split out of paint. */
+	diag_logf("rdp profile over %lu ms: rx %lu.%lu%% busy; paint %lu ms, copy %lu ms; "
+		  "%lu input sent, %lu refused, %lu dropped",
+		(unsigned long)st.perf.session_ms, (unsigned long)(share(st.perf.rx.total_us, st.perf.session_ms) / 10),
+		(unsigned long)(share(st.perf.rx.total_us, st.perf.session_ms) % 10),
+		(unsigned long)ms_of(st.perf.paint.total_us), (unsigned long)ms_of(st.perf.copy.total_us),
+		(unsigned long)st.perf.send.count, (unsigned long)st.perf.send_errors,
+		(unsigned long)st.perf.input_dropped);
+#endif
 	if (st.pipeline) {
 		/* With the pipeline, decoding happens outside paint: each frame's commands, then one paint. */
 		rdp_pipeline_log(true);

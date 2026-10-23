@@ -160,6 +160,7 @@ typedef struct {
 /*
  * Where the connection thread's time goes (T08), since activation. paint
  * contains convert; rx contains paint and copy. decode is paint - convert.
+ * convert is only measured in a PROFILE=1 build (T25); otherwise it stays 0.
  */
 typedef struct {
 	rdp_timing rx;      /* freerdp_check_event_handles(): TLS, decompression, parsing, decoding, painting */
@@ -252,7 +253,8 @@ typedef struct {
 	/*
 	 * Bitmap cache trace (T09): bitmap rectangles received, and of those the
 	 * ones whose compressed data repeated one seen recently. The repeats are
-	 * what a bitmap cache could have saved.
+	 * what a bitmap cache could have saved. Only counted in a PROFILE=1
+	 * build (T25); otherwise they stay 0.
 	 */
 	u32 bitmap_rects;
 	u32 bitmap_bytes;

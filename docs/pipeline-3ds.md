@@ -114,7 +114,7 @@ On top of the [T14 lines](compatibility-3ds.md#what-the-log-records):
 - `rdp: host refused classic graphics (Deactivate All before the first Demand Active)` and `rdp: connecting again with the graphics pipeline, 32 bpp`, or on an Old console `…; it needs the graphics pipeline, which needs a New 3DS`.
 - `rdp capabilities: refused by the host (Deactivate All); connected again with the graphics pipeline` in the end-of-connection summary.
 - When `rdpgfx` opens: `rdp pipe: rdpgfx open, decoders …K`, each surface created with its size and memory, and the first command of each codec with its size, decode time and heap growth.
-- Every 10 s with the profile line: `rdp pipe: N frames, mean … us; N commands, decode … ms; surfaces …K; heap peak …K`.
+- In a `PROFILE=1` build ([T25](desktop-3ds.md#profiling-builds-t25)), every 10 s with the profile line: `rdp pipe: N frames, mean … us; N commands, decode … ms; surfaces …K; heap peak …K`.
 - At the end of the session, per codec: commands, kilobytes received, decode time per command (mean, max, total), memory kept, and commands not decoded.
 - **Two more `rdp matrix` lines** for a pipeline session, with the cells the T14 matrix rows need:
 
@@ -175,7 +175,7 @@ Use the `freerdp-3ds` CI build. On the **Settings** tab turn **Logging** on. Lea
 
 ### Report
 
-12. Post: the GNOME version, whether the host has a hardware encoder, the codec the log shows (`rdp pipe codec …`), the two `rdp matrix: pipeline` lines, the `rdp pipe:` periodic lines (decode time per update), whether it felt usable, and the Remote Login result. Fill the GNOME rows in the [compatibility matrix](compatibility-3ds.md#matrix-gnome-remote-desktop).
+12. Post: the GNOME version, whether the host has a hardware encoder, the codec the log shows (`rdp pipe codec …`), the two `rdp matrix: pipeline` lines, the `rdp pipe:` periodic lines (decode time per update; `PROFILE=1` builds only since T25, otherwise the per-codec lines at the end), whether it felt usable, and the Remote Login result. Fill the GNOME rows in the [compatibility matrix](compatibility-3ds.md#matrix-gnome-remote-desktop).
 
 ## Hardware results
 
