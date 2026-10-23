@@ -12,7 +12,7 @@
  *   cpu=268       268 (no L2 cache) or 804 (with it; New 3DS only)
  *   size=400x240  the desktop size for a profile whose size is "default"
  *   logging=off   on: diag.log and rdp-wlog.log on the SD card
- *   passwords=off on: passwords may be saved, encrypted (T19, rdp/passwords.h)
+ *   passwords=off on: passwords may be saved, encrypted (rdp/passwords.h)
  *   timeout_ms=5000  the TCP connect timeout, SETTINGS_TIMEOUT_MIN_MS to
  *                 SETTINGS_TIMEOUT_MAX_MS; only set by editing the file
  *
@@ -34,7 +34,7 @@ typedef struct {
 	u16 width;     /* one of profile_size(), never the default */
 	u16 height;
 	bool logging; /* the diag log and FreeRDP's log go to the SD card too */
-	bool passwords; /* saved passwords (T19): off by default */
+	bool passwords; /* saved passwords: off by default */
 	u32 timeout_ms; /* TCP connect */
 } app_settings;
 

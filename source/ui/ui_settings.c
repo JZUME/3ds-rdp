@@ -5,15 +5,15 @@
  *   CPU        268 MHz      804 MHz + L2 on a New 3DS
  *   Desktop    400x240      for profiles whose size is "default"
  *   Logging    Off          diag.log and rdp-wlog.log on the SD card;
- *                           turning it off deletes them (T21)
- *   Passwords  Off          saved passwords, encrypted (T19)
+ *                           turning it off deletes them
+ *   Passwords  Off          saved passwords, encrypted
  *   Help       Show         version, model, screens and libraries
  *
  * Help replaces the rows until the screen is touched again. Passwords
  * needs a second touch either way: turning it on first says what the
  * encryption does and does not protect against, and turning it off
  * deletes every saved password. Turning Logging off needs one too: it
- * deletes the logs from the SD card (T21).
+ * deletes the logs from the SD card.
  */
 #include <stdio.h>
 #include <string.h>
@@ -77,7 +77,7 @@ static char s_note[41];
  */
 static row s_confirm = ROW_COUNT;
 
-/* What turning Passwords on means, shown until the second touch (T19's threat model). */
+/* What turning Passwords on means, shown until the second touch (the threat model in docs/security.md). */
 static const char *const s_password_warning[] = {
 	"Passwords are encrypted with a key",
 	"from this 3DS. Safe if the SD card is",
@@ -86,7 +86,7 @@ static const char *const s_password_warning[] = {
 	"Touch Passwords again to turn it on.",
 };
 
-/* What the logs hold and that turning Logging off deletes them (T21). */
+/* What the logs hold and that turning Logging off deletes them. */
 static const char *const s_logging_warning[] = {
 	"The logs hold host names, user names",
 	"and certificate details, never",
@@ -316,7 +316,7 @@ static void press(row r)
 			note("An Old 3DS runs at 268 MHz only");
 			return;
 		}
-		/* 268 MHz without the L2 cache approximates an Old 3DS's CPU (T08). */
+		/* 268 MHz without the L2 cache approximates an Old 3DS's CPU. */
 		s_settings.fast_cpu = !s_settings.fast_cpu;
 		platform_set_fast_cpu(s_settings.fast_cpu);
 		diag_logf("settings: cpu %s", platform_cpu_name());

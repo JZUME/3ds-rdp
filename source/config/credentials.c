@@ -1,5 +1,5 @@
 /*
- * Saved passwords (T19): the file format in config/credentials.h, and the
+ * Saved passwords: the file format in config/credentials.h, and the
  * sealing, with OpenSSL's AES-256-GCM, HKDF-SHA-256 and DRBG.
  *
  * What is authenticated with each entry, besides its ciphertext:

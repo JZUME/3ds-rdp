@@ -10,7 +10,7 @@
 #include "rdp/trust.h"
 #include "ui/ui.h"
 
-/* The Homebrew Launcher passes the .3dsx path; its size goes in the T05 record. */
+/* The Homebrew Launcher passes the .3dsx path; its size goes in the log. */
 static void log_binary(int argc, char **argv)
 {
 	struct stat st;
@@ -44,7 +44,7 @@ int main(int argc, char **argv)
 		platform_begin_frame();
 		down = platform_keys_down();
 
-		/* During an RDP session START disconnects instead (T08). */
+		/* During an RDP session START disconnects instead. */
 		if ((down & KEY_START) && !rdp_session_active()) {
 			break;
 		}
@@ -61,7 +61,7 @@ int main(int argc, char **argv)
 		}
 
 		ui_update(down, platform_keys_held());
-		/* Connect on the Hosts tab (T13). */
+		/* Connect on the Hosts tab. */
 		if (ui_connect_requested() && !rdp_session_active()) {
 			rdp_session_start(ui_profile(), ui_connect_timeout_ms());
 		}

@@ -9,7 +9,7 @@
 #include "diag/diag.h"
 #include "platform/platform.h"
 
-/* Set by libctru at startup: the size of the heap malloc() draws from (T08 headroom). */
+/* Set by libctru at startup: the size of the heap malloc() draws from (the headroom a session has). */
 extern u32 __ctru_heap_size;
 
 /*
@@ -21,7 +21,7 @@ extern u32 __ctru_heap_size;
 #define DIAG_SCREEN_MAX 192
 
 static FILE *s_log;
-/* The size of DIAG_LOG_PATH while it is open, to rotate it during a run (T21). */
+/* The size of DIAG_LOG_PATH while it is open, to rotate it during a run. */
 static long s_log_bytes;
 /* Write to DIAG_LOG_PATH as well as the screen; the app turns it on from its settings. */
 static bool s_to_file = true;
@@ -134,7 +134,7 @@ static bool open_file(void)
 
 /*
  * The open log has passed DIAG_LOG_MAX_BYTES: move it to ".1" and carry on
- * in a new one, so a long session cannot fill the SD card (T21). The
+ * in a new one, so a long session cannot fill the SD card. The
  * caller holds the lock. If the new file cannot be opened, the log stops.
  */
 static void roll_file(void)
@@ -167,7 +167,7 @@ static void close_file(const char *why)
 }
 
 /*
- * Delete the snapshots (T20), logging which went. Takes the lock through
+ * Delete the snapshots, logging which went. Takes the lock through
  * diag_logf(), so the caller must not hold it.
  */
 static void remove_snapshots(const char *why)
@@ -190,7 +190,7 @@ static void remove_snapshots(const char *why)
 }
 
 /*
- * Delete every log the app writes, and ".tmp" leftovers of them (T21).
+ * Delete every log the app writes, and ".tmp" leftovers of them.
  * Each must be closed. False if one is still there.
  */
 static bool remove_logs(unsigned *removed)
@@ -268,7 +268,7 @@ bool diag_set_file_logging(bool on)
 	}
 	diag_unlock();
 	if (!on) {
-		/* Off means gone (T21): the line below reaches the screen only. */
+		/* Off means gone: the line below reaches the screen only. */
 		ok = remove_logs(&removed);
 		diag_logf("logs %s from the SD card (%u files)", ok ? "deleted" : "NOT all deleted", removed);
 	}

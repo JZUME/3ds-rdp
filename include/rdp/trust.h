@@ -6,7 +6,7 @@
 #include <stddef.h>
 
 /*
- * Server certificate decisions (T13). FreeRDP asks the client only about a
+ * Server certificate decisions. FreeRDP asks the client only about a
  * certificate it could not verify itself (no chain to a trusted CA, or a
  * name that does not match). The client then checks it again with OpenSSL
  * to say why (rdp_cert.c), and decides here:

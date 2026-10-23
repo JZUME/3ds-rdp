@@ -1,5 +1,5 @@
 /*
- * Dirty regions of the viewport as a grid of 8 x 8 tiles (T09): see
+ * Dirty regions of the viewport as a grid of 8 x 8 tiles: see
  * include/rdp/region.h. Plain C, no 3DS or FreeRDP dependency.
  */
 #include <string.h>

@@ -1,7 +1,7 @@
 /*
- * Classic graphics for the FreeRDP backend (T07, T08, T09, T10): the
- * capabilities the client advertises (classic, or the graphics pipeline for
- * T18, whose decoding is in rdp_pipeline.c), the GDI surface, the 400 x 240
+ * Classic graphics for the FreeRDP backend: the capabilities the client
+ * advertises (classic, or the graphics pipeline, whose decoding is in
+ * rdp_pipeline.c), the GDI surface, the 400 x 240
  * viewport (the surface scaled down to fit if it is larger, or a window of
  * it one to one: rdp/layout.h) and the tiles of it that changed,
  * pointer shapes, update counts, the bitmap cache trace, BMP snapshots, and
@@ -19,7 +19,7 @@
 #include <stdio.h>
 #include <string.h>
 
-/* <3ds.h> (through diag.h) must come before WinPR: see docs/winpr-3ds.md. */
+/* <3ds.h> (through diag.h) must come before WinPR: see docs/porting.md. */
 #include "diag/diag.h"
 #include "rdp_graphics.h"
 #include "rdp_input.h"
@@ -43,7 +43,7 @@
 #define MARKER_TIMEOUT_US 3000000
 
 /*
- * Bitmap cache trace (T09): a direct-mapped table of the hashes of recent
+ * Bitmap cache trace: a direct-mapped table of the hashes of recent
  * bitmap rectangles, about as many entries as the first two bitmap cache
  * cells FreeRDP offers by default (600 each). A power of two.
  */
@@ -74,17 +74,17 @@ _Static_assert(RDP_VIEWPORT_WIDTH == RDP_REGION_WIDTH && RDP_VIEWPORT_HEIGHT == 
 /*
  * The surface as the top screen shows it, RGB565 like the 3DS framebuffer:
  * one to one if it fits, otherwise scaled down to fit and centred, or a
- * window of it one to one (T10). s_scaler holds the layout and its tables.
+ * window of it one to one. s_scaler holds the layout and its tables.
  */
 static u16 s_viewport[RDP_VIEWPORT_WIDTH * RDP_VIEWPORT_HEIGHT];
 static rdp_scaler s_scaler;
 
-/* The zoom the view asked for (T10); s_zoom_pending until the viewport is redrawn for it. */
+/* The zoom the view asked for; s_zoom_pending until the viewport is redrawn for it. */
 static rdp_zoom s_zoom;
 static int s_pan_x;
 static int s_pan_y;
 static bool s_zoom_pending;
-/* The tiles that changed since the main thread last took the viewport (T09). */
+/* The tiles that changed since the main thread last took the viewport. */
 static rdp_region s_changed;
 
 /* The current pointer shape, decoded to BGRA32. Zero size when hidden or the system default. */
@@ -99,7 +99,7 @@ static u16 s_position_x;
 static u16 s_position_y;
 static u32 s_position_generation;
 
-/* Profile (T08): the current update, and the figures at the last periodic log line. */
+/* Profile: the current update, and the figures at the last periodic log line. */
 static u64 s_paint_start_us;
 static bool s_in_paint;
 static u64 s_convert_us;
@@ -107,7 +107,7 @@ static rdp_perf s_perf_logged;
 static u32 s_frames_logged;
 static u64 s_perf_log_ms;
 
-/* Bitmap cache trace (T09); connection thread only, the counts are in s_status. */
+/* Bitmap cache trace; connection thread only, the counts are in s_status. */
 static pBitmapUpdate s_gdi_bitmap_update;
 static u32 s_bitmap_seen[BITMAP_TRACE_SLOTS];
 
@@ -179,7 +179,7 @@ void rdp_request_snapshot(void)
 		return;
 	}
 
-	/* A diagnostic: nothing from the remote desktop is written with logging off (T20). */
+	/* A diagnostic: nothing from the remote desktop is written with logging off. */
 	if (!diag_file_logging()) {
 		return;
 	}
@@ -260,14 +260,14 @@ bool rdp_graphics_settings(rdpSettings *settings, u16 width, u16 height, bool pi
 		FreeRDP_Settings_Keys_Bool key;
 		BOOL value;
 	} bools[] = {
-		/* No surface bits codecs, and no AVC in the pipeline (T16 deferred MVD decoding). */
+		/* No surface bits codecs, and no AVC in the pipeline (the build has no H.264 decoder). */
 		{ FreeRDP_RemoteFxCodec, FALSE },
 		{ FreeRDP_NSCodec, FALSE },
 		{ FreeRDP_GfxH264, FALSE },
 		{ FreeRDP_GfxAVC444, FALSE },
 		{ FreeRDP_SurfaceFrameMarkerEnabled, FALSE },
 		/*
-		 * Pipeline only (T18): the drdynvc channel's messages are handled on
+		 * Pipeline only: the drdynvc channel's messages are handled on
 		 * the connection thread, like every other update, rather than on a
 		 * thread of its own. The host's surface cache is the small one
 		 * (4,096 entries rather than 25,600), and only what it fills is kept.
@@ -304,7 +304,7 @@ bool rdp_graphics_settings(rdpSettings *settings, u16 width, u16 height, bool pi
 		}
 	}
 	/*
-	 * Classic: 16 bpp and no dynamic channels. The pipeline (T18): 32 bpp,
+	 * Classic: 16 bpp and no dynamic channels. The pipeline: 32 bpp,
 	 * and the rdpgfx channel inside drdynvc, which GNOME Remote Desktop
 	 * requires; FreeRDP's client loads both when SupportGraphicsPipeline is on.
 	 */
@@ -611,7 +611,7 @@ static bool ensure_planar(rdpContext *context)
 }
 
 /*
- * With the graphics pipeline (T18) the host paints through the pipeline's
+ * With the graphics pipeline the host paints through the pipeline's
  * own decoders (rdp_pipeline.c), and the ones FreeRDP set up at connect for
  * bitmap updates go unused: planar alone takes about 17 bytes a desktop
  * pixel. Keep only the small interleaved decoder; planar comes back with
@@ -674,7 +674,7 @@ static BOOL rdp_desktop_resize(rdpContext *context)
 	return s_status.pipeline || ensure_planar(context) ? TRUE : FALSE;
 }
 
-/* --- Bitmap cache trace (T09) -------------------------------------------- */
+/* --- Bitmap cache trace -------------------------------------------------- */
 
 /* FNV-1a over a rectangle's compressed data and its shape: equal hashes are taken to be equal bitmaps. */
 static u32 bitmap_hash(const BITMAP_DATA *bitmap)
@@ -1281,7 +1281,7 @@ static bool write_pointer(const char *path)
 	return fclose(file) == 0 && ok;
 }
 
-/* On request only (T20): never at session end, which would leave the desktop on the SD card. */
+/* On request only: never at session end, which would leave the desktop on the SD card. */
 static void snapshot(rdpContext *context)
 {
 	const rdpGdi *gdi = context->gdi;
@@ -1321,7 +1321,7 @@ static void snapshot(rdpContext *context)
 }
 
 /*
- * A zoom or pan the view asked for (T10): lay the viewport out again and
+ * A zoom or pan the view asked for: lay the viewport out again and
  * fill it whole from the surface, between updates. A pan moves the window
  * by a few pixels a frame; the whole screen is copied again for it.
  */

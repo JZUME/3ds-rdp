@@ -1,12 +1,12 @@
 /*
- * Desktop view (T08, T09, T10, T11): presents the session's 400 x 240
+ * Desktop view: presents the session's 400 x 240
  * viewport on the top screen with the remote cursor over it, turns the 3DS
  * buttons and the lower-screen pointer tabs into RDP pointer and keyboard
  * input, and shows the session panel on the bottom screen. Main thread only.
  *
  * The viewport holds the whole desktop, scaled down to fit if it is larger
  * than the screen, or one to one a window of it as large as the screen
- * (T10; rdp/layout.h). Y switches between the two. One to one, the window
+ * (rdp/layout.h). Y switches between the two. One to one, the window
  * follows the pointer: when the pointer comes within a margin of an edge
  * the window moves with it, until the desktop's own edge. The pointer moves
  * in desktop pixels and is drawn where the viewport shows that pixel, in
@@ -16,8 +16,8 @@
  * (consoleInit() sets both), so the desktop is drawn straight into it and
  * the main loop's gfxFlushBuffers() makes it visible. The framebuffer is
  * rotated: 240 pixels a column, 400 columns, pixel (x, y) of the screen at
- * x * 240 + 239 - y. Only what changed since the last frame is copied
- * (T09): the 8 x 8 tiles the updates touched (rdp_viewport_acquire()) and
+ * x * 240 + 239 - y. Only what changed since the last frame is copied:
+ * the 8 x 8 tiles the updates touched (rdp_viewport_acquire()) and
  * the cursor's old and new places, as rectangles that do not overlap.
  *
  * The cursor is blended over the screen, so it must be drawn exactly once
@@ -59,7 +59,7 @@
 #define FOLLOW_MARGIN_X 64
 #define FOLLOW_MARGIN_Y 40
 
-/* Touch (T11), one to one: how far one step at the screen's edge moves the window, in desktop pixels. */
+/* Touch, one to one: how far one step at the screen's edge moves the window, in desktop pixels. */
 #define TOUCH_SCROLL_STEP 6
 
 /* Typed text, in characters (two input events each). */
@@ -105,7 +105,7 @@ static bool s_bad_screen_logged;
 /*
  * Pointer position in desktop pixels (-1 until the desktop size is known),
  * and the 1/256 pixel remainders of the Circle Pad's and the trackpad's
- * moves (T11). s_touched: the stylus put it under itself (the Touch tab),
+ * moves. s_touched: the stylus put it under itself (the Touch tab),
  * so one to one the window follows it with no margin, to keep it there.
  */
 static int s_px;
@@ -117,11 +117,11 @@ static int s_tfy;
 static bool s_touched;
 static u32 s_position_generation;
 
-/* The desktop and where the viewport shows it: the layout the screen was last drawn with (T10). */
+/* The desktop and where the viewport shows it: the layout the screen was last drawn with. */
 static rdp_layout s_layout;
 
 /*
- * Zoom (T10), kept across sessions like the render mode. One to one, the
+ * Zoom, kept across sessions like the render mode. One to one, the
  * desktop pixel wanted at the top left of the screen; s_centre puts the
  * pointer in the middle at the next frame (after Y, or a new session).
  * What was last asked of the backend, so it is asked only when it changes.
@@ -141,7 +141,7 @@ static u16 s_cursor_rgb[RDP_POINTER_MAX * RDP_POINTER_MAX];
 static u8 s_cursor_alpha[RDP_POINTER_MAX * RDP_POINTER_MAX];
 static rect s_cursor_drawn;
 
-/* Buttons down on the host, and what holds them: A and B at the last frame, or the stylus (T11). */
+/* Buttons down on the host, and what holds them: A and B at the last frame, or the stylus. */
 static bool s_left;
 static bool s_right;
 static bool s_pad_left;
@@ -577,7 +577,7 @@ static void present(void)
 			blit(fb, viewport, &s_rects[i]);
 		}
 	}
-	/* The Touch tab's copy of the screen (T11), from the same rectangles. */
+	/* The Touch tab's copy of the screen, from the same rectangles. */
 	ui_touch_mirror(viewport, s_rects, count);
 	if (!check) {
 		rdp_viewport_release();
@@ -813,7 +813,7 @@ static void button(rdp_button which, bool *held, bool down)
 	}
 }
 
-/* A button is down while A or B, or the stylus (T11), holds it. */
+/* A button is down while A or B, or the stylus, holds it. */
 static void update_buttons(void)
 {
 	button(RDP_BUTTON_LEFT, &s_left, s_pad_left || s_touch_left);
@@ -1094,7 +1094,7 @@ void rdp_view_frame(const rdp_status *st, u32 down, u32 held, u32 up)
 	}
 }
 
-/* --- Lower-screen pointer (T11) ------------------------------------------ */
+/* --- Lower-screen pointer ------------------------------------------------ */
 
 void rdp_touch_move(int dx, int dy)
 {

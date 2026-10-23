@@ -61,19 +61,19 @@ static bool s_forgot;
 static diag_mem s_mem_start;
 static u32 s_heap_peak;
 static u32 s_global_peak_start;
-/* The Wi-Fi bars at the start and the fewest seen while connected, so a weak-signal run says so (T14). */
+/* The Wi-Fi bars at the start and the fewest seen while connected, so a weak-signal run says so. */
 static u8 s_wifi_start;
 static u8 s_wifi_min;
 /* Pre-fills the next prompt. Kept in memory only, never saved. */
 static char s_last_user[RDP_USER_MAX];
-/* 804 MHz and the L2 cache were turned on for a graphics pipeline session (T18). */
+/* 804 MHz and the L2 cache were turned on for a graphics pipeline session. */
 static bool s_cpu_raised;
 
-/* Automatic reconnects after a lost session (T19), and the wait before each. */
+/* Automatic reconnects after a lost session, and the wait before each. */
 #define RETRY_MAX 3
 static const u32 s_retry_delay_s[RETRY_MAX] = { 5, 10, 20 };
 
-/* Where the password comes from (T19). */
+/* Where the password comes from. */
 typedef enum {
 	ASK_SAVED,      /* the saved one if there is one, otherwise the keyboard */
 	ASK_TYPE,       /* the keyboard, whatever is saved: after the host refused the saved one */
@@ -230,7 +230,7 @@ static int hint(int y, const char *text)
 	return y;
 }
 
-/* The connection has ended: why, what to do, then the details (T13). */
+/* The connection has ended: why, what to do, then the details. */
 static void draw_outcome(const rdp_status *st)
 {
 	const rdp_graphics *gfx = &st->graphics;
@@ -358,7 +358,7 @@ static void draw_stages(const rdp_status *st)
 	if (!gfx->active) {
 		row(ROW_LAST, "%s", st->connected ? "B disconnect" : "B abort");
 	} else {
-		/* Y snapshots only with logging on (T20). */
+		/* Y snapshots only with logging on. */
 		row(ROW_LAST, "B end  %sSELECT desktop  X render %s", diag_file_logging() ? "Y snap  " : "",
 			rdp_view_render_name(rdp_view_render()));
 	}
@@ -394,7 +394,7 @@ static void sample_heap(void)
 }
 
 /*
- * The graphics pipeline's cells of the T14 matrix (T18): the codec that
+ * The graphics pipeline's cells of the compatibility matrix: the codec that
  * carried most commands, its decode time per command, the frame time (its
  * commands decoded and copied to the screen), and the memory.
  */
@@ -424,7 +424,7 @@ static void report_pipeline(const rdp_status *st)
 		(unsigned long)(p->surface_bytes_peak / 1024));
 }
 
-/* One summary for the log: what the issue asks T05 to record. */
+/* One summary of the connection for the log. */
 static void report(const rdp_status *st)
 {
 	const rdp_graphics *gfx = &st->graphics;
@@ -476,7 +476,7 @@ static void report(const rdp_status *st)
 		(unsigned long)st->elapsed_ms, (unsigned long)st->wait_ms, (unsigned long)(s_mem_start.heap_used / 1024),
 		(unsigned long)(s_heap_peak / 1024), (unsigned long)(mem.heap_used / 1024),
 		(unsigned long)(mem.heap_arena / 1024));
-	/* Two lines per connection with a cell for each column of the T14 matrix (docs/compatibility-3ds.md). */
+	/* Two lines per connection with what a row of docs/compatibility.md needs. */
 	diag_logf("rdp matrix: %s, cpu %s, wifi %u/3 (min %u); %s; heap peak %luK of %luK", platform_model_name(),
 		platform_cpu_name(), (unsigned)s_wifi_start, (unsigned)s_wifi_min,
 		st->security[0] ? st->security : "no security", (unsigned long)(s_heap_peak / 1024),
@@ -495,7 +495,7 @@ static void report(const rdp_status *st)
 /*
  * The system keyboard, before anything connects, so the server's CredSSP
  * exchange never waits on typing. A profile with a user name only asks for
- * the password, or takes the saved one (T19). "DOMAIN\user" and
+ * the password, or takes the saved one. "DOMAIN\user" and
  * "user@domain" work; a local account is just its name.
  *
  * With Passwords on and a user name in the profile, the prompt has a
@@ -546,7 +546,7 @@ static got_password ask_credentials(const profile *target, rdp_credentials *cred
 	swkbdSetHintText(&kbd, hint);
 	swkbdSetPasswordMode(&kbd, SWKBD_PASSWORD_HIDE_DELAY);
 	swkbdSetValidation(&kbd, SWKBD_NOTEMPTY, 0, 0);
-	/* The keyboard's shared memory is cleared before it is freed (T19). */
+	/* The keyboard's shared memory is cleared before it is freed. */
 	platform_secret_input(true);
 	pressed = swkbdInputText(&kbd, credentials->password, sizeof(credentials->password));
 	diag_logf("rdp: keyboard memory %s after the password", platform_secret_input(false) ? "cleared" : "NOT cleared");
@@ -597,7 +597,7 @@ static void connect_profile(const profile *target, u32 timeout_ms, ask_mode mode
 	s_target.timeout_ms = timeout_ms;
 	ui_profile_desktop(target, &s_target.width, &s_target.height);
 	s_target.log_file = ui_settings()->logging;
-	/* The pipeline needs the New 3DS's 804 MHz mode (T18). */
+	/* The pipeline needs the New 3DS's 804 MHz mode. */
 	s_target.pipeline_allowed = platform_is_new_3ds();
 
 	diag_mem_sample(&s_mem_start);
@@ -630,7 +630,7 @@ void rdp_session_start(const profile *target, u32 timeout_ms)
 	connect_profile(target, timeout_ms, ASK_SAVED);
 }
 
-/* A drop the network caused: the host may be back once the Wi-Fi is (T19). */
+/* A drop the network caused: the host may be back once the Wi-Fi is. */
 static bool transport_failure(rdp_failure failure)
 {
 	return failure == RDP_FAILURE_LOST || failure == RDP_FAILURE_NETWORK || failure == RDP_FAILURE_DNS;
@@ -639,7 +639,7 @@ static bool transport_failure(rdp_failure failure)
 /*
  * The connection has ended: refuse to try a saved password again that the
  * host refused, or count down to an automatic reconnect after a lost
- * session (T19). The first needs Connection lost; the attempts after it
+ * session. The first needs Connection lost; the attempts after it
  * go on while the host cannot be reached, RETRY_MAX in all.
  */
 static void plan_after(const rdp_status *st)
@@ -668,7 +668,7 @@ static void plan_after(const rdp_status *st)
 		(unsigned long)s_retries + 1, RETRY_MAX);
 }
 
-/* The CPU speed the Settings tab chose, after a graphics pipeline session (T18). */
+/* The CPU speed the Settings tab chose, after a graphics pipeline session. */
 static void restore_cpu(void)
 {
 	if (s_cpu_raised) {
@@ -711,7 +711,7 @@ bool rdp_session_update(u32 keys_down, u32 keys_held, u32 keys_up)
 
 	sample_heap();
 	rdp_get_status(&st);
-	/* Logged on: a password typed with Remember was right, and the next drop gets every attempt again (T19). */
+	/* Logged on: a password typed with Remember was right, and the next drop gets every attempt again. */
 	if (st.connected) {
 		if (passwords_holding()) {
 			passwords_commit();
@@ -725,7 +725,7 @@ bool rdp_session_update(u32 keys_down, u32 keys_held, u32 keys_up)
 			s_wifi_min = bars;
 		}
 	}
-	/* The graphics pipeline runs at 804 MHz with the L2 cache, as soon as it is offered (T18). */
+	/* The graphics pipeline runs at 804 MHz with the L2 cache, as soon as it is offered. */
 	if (st.pipeline && !st.finished && !platform_fast_cpu()) {
 		platform_set_fast_cpu(true);
 		s_cpu_raised = true;
@@ -788,7 +788,7 @@ bool rdp_session_update(u32 keys_down, u32 keys_held, u32 keys_up)
 			diag_logf("cert for %s:%u %s", st.cert.host, st.cert.port,
 				s_forgot ? "forgotten: the next connection asks about the new one" : "not forgotten");
 		} else if (keys_down & KEY_A) {
-			/* Reconnect: the saved password if there is one (T19), otherwise it is asked for again. */
+			/* Reconnect: the saved password if there is one, otherwise it is asked for again. */
 			profile again = s_profile;
 
 			close_session();

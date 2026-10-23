@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Cross-build the FreeRDP core for the 3DS and link it into 3ds-rdp.3dsx (T05).
+# Cross-build the FreeRDP core for the 3DS and link it into 3ds-rdp.3dsx.
 #
-# Runs scripts/winpr-3ds-build.sh first (OpenSSL, WinPR and the WinPR test
-# .3dsx), then builds libfreerdp3 and libfreerdp-client3 from a pristine
-# FreeRDP export plus ports/freerdp/patches, against that WinPR. Finally it
+# Runs scripts/winpr-3ds-build.sh first (OpenSSL and WinPR), then builds
+# libfreerdp3 and libfreerdp-client3 from a pristine FreeRDP export plus
+# ports/freerdp/patches, against that WinPR. Finally it
 # rebuilds the app with the backend in source/rdp/ and prints sizes.
 #
 # Same requirements and environment as winpr-3ds-build.sh:
@@ -33,7 +33,7 @@ FREERDP_BUILD="${OUT}/build/freerdp"
 FREERDP_PREFIX="${OUT}/install/freerdp"
 COMPAT_INCLUDE="${ROOT}/ports/winpr/n3ds/include"
 
-# --- OpenSSL, WinPR and the WinPR test (T04) --------------------------------
+# --- OpenSSL and WinPR -------------------------------------------------------
 log "running scripts/winpr-3ds-build.sh"
 "${ROOT}/scripts/winpr-3ds-build.sh"
 echo
@@ -92,7 +92,7 @@ MAP="${ROOT}/build/3ds-rdp.map"
 symbols="$(arm-none-eabi-nm "${ELF}")"
 # Weakly referenced symbols (see winpr-3ds.mk), and proof that the
 # FreeRDP core is in the binary, with the graphics
-# pipeline's channels and its RemoteFX progressive decoder (T18).
+# pipeline's channels and its RemoteFX progressive decoder.
 for symbol in getentropy _getentropy_r __syscall_tls_create __syscall_tls_set __syscall_tls_get \
 	__syscall_tls_delete freerdp_connect nla_client_begin freerdp_tls_connect SSL_connect gdi_init rdp_start \
 	drdynvc_VirtualChannelEntryEx rdpgfx_DVCPluginEntry gdi_graphics_pipeline_init progressive_decompress; do

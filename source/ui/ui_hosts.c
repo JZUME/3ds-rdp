@@ -1,5 +1,5 @@
 /*
- * The Hosts tab (T13): up to six connection profiles, touched to select,
+ * The Hosts tab: up to six connection profiles, touched to select,
  * and eight buttons:
  *
  *   New   Host    Port    User
@@ -7,7 +7,7 @@
  *
  * New asks for a host, then a user name (optional: without one it is asked
  * for at each connection). Forget drops the selected profile's saved
- * password if it has one (T19), and otherwise the saved certificate
+ * password if it has one, and otherwise the saved certificate
  * decision for its host and port; Delete removes the profile, its saved
  * password, and its saved certificate if no other profile uses that host
  * and port. Both need a second touch to confirm. Changing a profile's

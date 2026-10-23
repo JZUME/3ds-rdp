@@ -6,7 +6,7 @@
 #include <stddef.h>
 
 /*
- * Server certificates the user chose to remember (T13), by host and port.
+ * Server certificates the user chose to remember, by host and port.
  * Only the SHA-256 fingerprint is kept: it is public, and it is all that is
  * needed to tell the same certificate from a changed one. One line each:
  *

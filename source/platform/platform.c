@@ -19,7 +19,7 @@ static u32 ticks_to_us(u64 ticks)
 	return (u32)(ticks / (SYSCLOCK_ARM11 / 1000000));
 }
 
-/* Read once: the model is what a test result is recorded against (T14). */
+/* Read once: the model is what a test result is recorded against. */
 static void read_model(void)
 {
 	static const char *const names[] = { "Old 3DS", "Old 3DS XL", "New 3DS", "Old 2DS", "New 3DS XL",

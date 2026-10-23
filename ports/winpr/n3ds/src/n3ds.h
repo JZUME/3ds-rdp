@@ -31,7 +31,7 @@
  * read(), write() and close() work on them through the normal handle table,
  * and winpr_n3ds_poll() answers for them itself, handing only the real
  * sockets to the SOC service. n3ds_wait.c also provides pipe(). See
- * docs/winpr-3ds.md.
+ * docs/porting.md.
  */
 
 /* Create an unsignalled event fd. Returns the fd, or -1 with errno set. */

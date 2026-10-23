@@ -1,5 +1,5 @@
 /*
- * Server certificate decisions (T13): the rules in rdp/trust.h, the
+ * Server certificate decisions: the rules in rdp/trust.h, the
  * certificates accepted in this run (memory only) and the saved ones
  * (config/known_hosts.c). Built in both builds, so the Hosts tab can show
  * and forget saved certificates without FreeRDP.

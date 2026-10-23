@@ -2,7 +2,7 @@
 #define UI_UI_POINTER_H
 
 /*
- * The lower-screen pointer (T11): the Trackpad and Touch tabs. Private to
+ * The lower-screen pointer: the Trackpad and Touch tabs. Private to
  * source/ui/: ui.c owns the screen and hands it the touches while one of
  * them is shown. No libctru calls of its own (tests/view-host builds it on
  * Linux with the real view).

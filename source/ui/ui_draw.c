@@ -1,5 +1,5 @@
 /*
- * Drawing on the lower screen (T12): filled rectangles and text in the
+ * Drawing on the lower screen: filled rectangles and text in the
  * console's 8 x 8 font, straight into the rotated RGB565 framebuffer.
  */
 #include <string.h>

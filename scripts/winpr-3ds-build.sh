@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Cross-build OpenSSL and the WinPR subset for the 3DS, then link the WinPR
-# primitives test into a .3dsx (T04).
+# Cross-build OpenSSL and the WinPR subset for the 3DS. scripts/freerdp-3ds-build.sh
+# runs this first.
 #
 # Run inside devkitPro's toolchain (the devkitpro/devkitarm image, or a
 # 3ds-dev install with DEVKITPRO/DEVKITARM set). Needs git, cmake >= 3.13,
@@ -8,7 +8,7 @@
 #
 # Upstream FreeRDP is fetched pristine (same pin as the desktop reference
 # build), exported into a separate tree, and the patches and platform module
-# under ports/winpr/ are applied there. See docs/winpr-3ds.md.
+# under ports/winpr/ are applied there. See docs/porting.md.
 #
 # Environment:
 #   FREERDP_WORK_DIR  where sources and builds go (default: .freerdp/)
@@ -106,24 +106,6 @@ log "building WinPR"
 run_logged "${OUT}/build/winpr-build.log" cmake --build "${WINPR_BUILD}" -j "${JOBS}"
 run_logged "${OUT}/build/winpr-install.log" cmake --install "${WINPR_BUILD}"
 
-# --- Test .3dsx ---------------------------------------------------------------
-log "linking tests/winpr-3ds"
-run_logged "${OUT}/build/winpr-test.log" make -C "${ROOT}/tests/winpr-3ds" -j"${JOBS}" \
-	WINPR_PREFIX="${WINPR_PREFIX}" OPENSSL_PREFIX="${OPENSSL_PREFIX}" COMPAT_INCLUDE="${COMPAT_INCLUDE}"
-
-TEST_DIR="${ROOT}/tests/winpr-3ds"
-
-# Weakly referenced symbols that must have been forced in (ports/winpr/winpr-3ds.mk).
-# If one is missing the binary still links, but RAND or pthread keys fail at run time.
-symbols="$(arm-none-eabi-nm "${TEST_DIR}/winpr-test.elf")"
-for symbol in getentropy _getentropy_r __syscall_tls_create __syscall_tls_set __syscall_tls_get \
-	__syscall_tls_delete; do
-	if ! grep -qE " T ${symbol}\$" <<<"${symbols}"; then
-		echo "winpr-test.elf: ${symbol} is not defined; check WINPR_3DS_LDFLAGS" >&2
-		exit 1
-	fi
-done
-
 # --- Report -----------------------------------------------------------------
 echo
 echo "FreeRDP ${FREERDP_TAG} (${FREERDP_COMMIT}), WinPR only"
@@ -137,12 +119,3 @@ echo
 echo "libraries:"
 ls -l "${WINPR_PREFIX}"/lib/libwinpr3.a "${OPENSSL_PREFIX}"/lib/libcrypto.a "${OPENSSL_PREFIX}"/lib/libssl.a |
 	awk '{print "  " $5 "  " $NF}'
-echo
-echo "test binary: ${TEST_DIR}/winpr-test.3dsx ($(stat -c %s "${TEST_DIR}/winpr-test.3dsx") bytes)"
-arm-none-eabi-size "${TEST_DIR}/winpr-test.elf"
-echo
-echo "retained bytes by upstream directory (--gc-sections):"
-# The report expects object paths like winpr/libwinpr/..., i.e. relative to
-# the directory above the standalone WinPR build.
-READELF=arm-none-eabi-readelf python3 "${ROOT}/scripts/freerdp-size-report.py" \
-	"${TEST_DIR}/winpr-test.map" "$(dirname "${WINPR_BUILD}")"

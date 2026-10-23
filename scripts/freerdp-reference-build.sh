@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Native desktop reference build of the minimal FreeRDP/WinPR profile (T03).
+# Native desktop reference build of the minimal FreeRDP/WinPR profile.
 #
 # Fetches the pinned FreeRDP and OpenSSL commits, builds a stripped static
 # OpenSSL, then builds FreeRDP with cmake/freerdp-minimal.cmake and links the

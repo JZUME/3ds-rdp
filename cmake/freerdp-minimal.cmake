@@ -1,8 +1,8 @@
-# Minimal FreeRDP/WinPR feature set for 3DS RDP (T03).
+# Minimal FreeRDP/WinPR feature set for 3DS RDP.
 #
 # Load with `cmake -C cmake/freerdp-minimal.cmake ...`. The same switches are
-# meant to carry over to the devkitARM cross-build (T04/T05), so keep anything
-# host-specific out of this file. See docs/freerdp-audit.md for the reasoning
+# meant to carry over to the devkitARM cross-build, so keep anything
+# host-specific out of this file. See docs/porting.md for the reasoning
 # behind each group.
 
 macro(rdp3ds_set name value)
@@ -50,10 +50,10 @@ rdp3ds_set(WITH_PROXY_MODULES OFF)
 rdp3ds_set(WITH_PLATFORM_SERVER OFF)
 
 # --- Virtual channels -------------------------------------------------------
-# Only the graphics pipeline (T18): the drdynvc static channel and the
+# Only the graphics pipeline: the drdynvc static channel and the
 # rdpgfx dynamic channel it carries, client side, built into
 # libfreerdp-client. Classic sessions load neither. Every other channel is
-# off by name; clipboard (T15) and anything else gets switched back on
+# off by name; clipboard and anything else gets switched back on
 # individually later.
 rdp3ds_set(WITH_CHANNELS ON)
 rdp3ds_set(WITH_CLIENT_CHANNELS ON)
@@ -82,7 +82,7 @@ rdp3ds_set(WITH_TLS_DATA_LIMIT OFF)
 
 # --- Authentication ---------------------------------------------------------
 # NTLMv2 inside CredSSP/SPNEGO only. Kerberos, Azure AD and smart cards are
-# deferred in docs/technical-basis.md.
+# not supported (docs/compatibility.md).
 rdp3ds_set(WITH_KRB5 OFF)
 rdp3ds_set(WITH_AAD OFF)
 rdp3ds_set(WITH_JSON_DISABLED ON)
@@ -95,9 +95,9 @@ rdp3ds_set(WITH_SSO_MIB OFF)
 rdp3ds_set(WITH_NATIVE_SSPI OFF)
 
 # --- Graphics / codecs ------------------------------------------------------
-# Classic bitmap updates and orders, and for the graphics pipeline (T18)
+# Classic bitmap updates and orders, and for the graphics pipeline
 # FreeRDP's own RemoteFX progressive, planar, ClearCodec and uncompressed
-# decoders, which are always built. No H.264 (AVC420 is deferred by T16, so
+# decoders, which are always built. No H.264 (AVC420 is not decoded, so
 # the pipeline advertises AVC disabled), AV1, JPEG or scaling libraries. The
 # ARM11 has no NEON, so SIMD paths are disabled outright.
 rdp3ds_set(WITH_FFMPEG OFF)

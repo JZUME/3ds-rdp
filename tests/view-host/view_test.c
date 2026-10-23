@@ -1,5 +1,5 @@
 /*
- * Host test of the desktop presentation (T09, T10): builds the real
+ * Host test of the desktop presentation: builds the real
  * source/rdp/rdp_view.c, rdp_region.c and rdp_layout.c on Linux against
  * stand-ins for libctru, diag, platform, the lower-screen UI and the
  * FreeRDP backend, then drives scripted sessions and compares the
@@ -12,7 +12,7 @@
  * does between updates.
  *
  *   region    rdp_region against a brute-force tile map
- *   layout    rdp_layout_make(): fit as T08 laid it out, one to one panned
+ *   layout    rdp_layout_make(): fit, and one to one panned
  *             and kept on the desktop, at every size
  *   scaler    the viewport against the desktop, pixel for pixel, one to one
  *             and box-filtered, whole and update by update
@@ -48,7 +48,7 @@
 #define W RDP_VIEWPORT_WIDTH
 #define H RDP_VIEWPORT_HEIGHT
 
-/* Room for the largest desktop the harness asks for (1200 x 720) and the letterboxed 1024 x 768. */
+/* Room for the largest desktop the client asks for (1200 x 720) and the letterboxed 1024 x 768. */
 #define DESK_MAX_W 1200
 #define DESK_MAX_H 768
 
@@ -347,8 +347,8 @@ size_t rdp_input_text(const char *utf8)
 }
 
 /*
- * The lower screen: the keyboard (T12) is not under test here; the pointer
- * tabs (T11) are, through the real ui_pointer.c, as ui.c drives them. The
+ * The lower screen: the keyboard is not under test here; the pointer
+ * tabs are, through the real ui_pointer.c, as ui.c drives them. The
  * lower framebuffer is rotated like the top one; drawing on it other than
  * the Touch tab's copy is not checked.
  */
@@ -422,7 +422,7 @@ typedef struct {
 	u16 width; /* desktop */
 	u16 height;
 	rdp_zoom zoom;
-	u16 view_x; /* where the desktop must be in the viewport: for fit, where T08 put it */
+	u16 view_x; /* where the desktop must be in the viewport */
 	u16 view_y;
 	u16 view_width;
 	u16 view_height;
@@ -819,9 +819,9 @@ static void test_region(void)
 	}
 }
 
-/* Fit is laid out as T08 did; one to one is a screen-sized window kept on the desktop, at every size and pan. */
+/* Fit is centred and scaled to fit; one to one is a screen-sized window kept on the desktop, at every size and pan. */
 /*
- * The inverse (T11): every viewport column and row that shows the desktop
+ * The inverse: every viewport column and row that shows the desktop
  * maps to a desktop pixel it shows, and one past the edges (a letterbox
  * bar, off the screen) to the nearest edge's. Returns the errors.
  */
@@ -1367,7 +1367,7 @@ static void test_pointer(void)
 	}
 }
 
-/* --- Lower-screen pointer (T11) ------------------------------------------- */
+/* --- Lower-screen pointer ------------------------------------------------- */
 
 /* The 3DS buttons held now; presses and releases are worked out from one loop to the next. */
 static u32 t_keys;

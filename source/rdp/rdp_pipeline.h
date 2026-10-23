@@ -2,7 +2,7 @@
 #define RDP_RDP_PIPELINE_H
 
 /*
- * The graphics pipeline for the FreeRDP backend (T18). Private to
+ * The graphics pipeline for the FreeRDP backend. Private to
  * source/rdp/: rdp_client.c and rdp_graphics.c call these from the
  * connection thread unless noted.
  */

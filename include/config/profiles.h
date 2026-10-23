@@ -6,7 +6,7 @@
 #include <stddef.h>
 
 /*
- * Connection profiles (T13): host, port, user name and the desktop size to
+ * Connection profiles: host, port, user name and the desktop size to
  * ask for. Saved to PROFILES_PATH as text, one [profile] section each.
  *
  * There is no password field, and none is ever written: the password is
@@ -46,7 +46,7 @@ void profile_defaults(profile *p);
 
 /*
  * Desktop sizes a profile may ask for, smallest first: the top screen, then
- * larger ones with the same 5:3 shape that the client scales down (T08).
+ * larger ones with the same 5:3 shape that the client scales down.
  */
 size_t profile_size_count(void);
 void profile_size(size_t index, u16 *width, u16 *height);

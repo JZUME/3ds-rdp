@@ -1,5 +1,5 @@
 /*
- * Why a server certificate is not trusted (T13). FreeRDP's own check only
+ * Why a server certificate is not trusted. FreeRDP's own check only
  * says whether it passed; the prompt needs to say what is wrong, so the
  * chain is verified again here with a callback that notes each error and
  * carries on, which also finds a certificate that is both self-signed and

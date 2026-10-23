@@ -1,5 +1,5 @@
 /*
- * Host test of the diagnostic log's bounds and cleanup (T21): the real
+ * Host test of the diagnostic log's bounds and cleanup: the real
  * diag.c, built for Linux with ASan and UBSan and a small
  * DIAG_LOG_MAX_BYTES.
  *

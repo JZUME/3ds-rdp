@@ -1,4 +1,4 @@
-# Host test of the diagnostic log's bounds and cleanup (T21): the real
+# Host test of the diagnostic log's bounds and cleanup: the real
 # diag.c, built for Linux against a stand-in for libctru, with ASan and
 # UBSan. It writes under ./sdmc:/3ds/3ds-rdp, the app's path made relative.
 #

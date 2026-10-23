@@ -1,5 +1,5 @@
-# Host test of the desktop presentation (T09, T10) and the lower-screen
-# pointer (T11): the real rdp_view.c, rdp_region.c, rdp_layout.c and
+# Host test of the desktop presentation and the lower-screen
+# pointer: the real rdp_view.c, rdp_region.c, rdp_layout.c and
 # ui_pointer.c, built for Linux against stand-ins, with ASan and UBSan.
 #
 #   make -C tests/view-host        build and run

@@ -40,7 +40,7 @@ bool net_ready(void);
  * applies its own timeout). Returns the connected socket (left
  * non-blocking), or -1 with out set. The caller closes it. FreeRDP's
  * TCPConnect callback uses it, since the 3DS stack's SO_ERROR and poll()
- * cannot be trusted to report connect completion (T02).
+ * cannot be trusted to report connect completion.
  */
 int net_tcp_connect(const char *host, u16 port, u32 timeout_ms, net_wait_fn wait, net_result *out);
 

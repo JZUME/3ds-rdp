@@ -8,7 +8,7 @@
 #include "config/profiles.h"
 
 /*
- * Saved passwords (T19), encrypted, in their own file: never in
+ * Saved passwords, encrypted, in their own file: never in
  * profiles.cfg. Each entry is one password for a host, port and user name,
  * sealed with AES-256-GCM under a key derived with HKDF-SHA-256 from a
  * console-unique secret and the file's random salt. The host, port and

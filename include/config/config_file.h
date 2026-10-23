@@ -6,7 +6,7 @@
 #include <stdio.h>
 
 /*
- * Small text files on the SD card (T13): the connection profiles and the
+ * Small text files on the SD card: the connection profiles and the
  * saved certificate decisions. Read line by line; written whole, through
  * a temporary file, so that a crash or a pulled SD card leaves the old
  * file or the new one, never half of one.

@@ -1,5 +1,5 @@
 /*
- * The lower screen (T12, T11, T13): a tab bar along the top, then the Keys
+ * The lower screen: a tab bar along the top, then the Keys
  * tab (ui_keyboard.c), the Pad and Touch tabs (ui_pointer.c), the Logs tab
  * (the session panel and the diag log, printed by the platform consoles),
  * the Hosts tab (ui_hosts.c, the connection profiles, shown at start) or

@@ -2,7 +2,7 @@
 #define UI_UI_KEYBOARD_H
 
 /*
- * The lower-screen PC keyboard (T12). Private to source/ui/: ui.c owns the
+ * The lower-screen PC keyboard. Private to source/ui/: ui.c owns the
  * screen and hands it the touches while the Keyboard tab is shown.
  */
 

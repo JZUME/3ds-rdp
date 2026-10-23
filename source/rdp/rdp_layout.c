@@ -1,5 +1,5 @@
 /*
- * The desktop's place in the viewport and the copy into it (T08, T10): see
+ * The desktop's place in the viewport and the copy into it: see
  * include/rdp/layout.h. Plain C, no 3DS or FreeRDP dependency.
  */
 #include <string.h>

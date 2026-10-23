@@ -1,6 +1,6 @@
-# Upstream versions for the FreeRDP/WinPR port (T03). Sourced by build scripts.
+# Upstream versions for the FreeRDP/WinPR port. Sourced by build scripts.
 #
-# Bump these together with docs/freerdp-audit.md. The commit hashes are what
+# Bump these together with docs/porting.md. The commit hashes are what
 # the scripts verify; the tags are only used to fetch.
 
 FREERDP_REPO=https://github.com/FreeRDP/FreeRDP.git
@@ -29,6 +29,6 @@ OPENSSL_CONFIG_OPTIONS=(
 # The devkitARM image every devkitARM CI job and the devcontainer run in: a
 # dated tag plus its digest, so a release builds with the toolchain its pull
 # request was reviewed with. The workflows and .devcontainer/devcontainer.json
-# repeat it; the Build workflow's pins job checks they match this line. See
-# docs/toolchain.md for how to bump it.
+# repeat it; the Checks workflow's pins job checks they match this line. See
+# docs/building.md for how to bump it.
 DEVKITARM_IMAGE=devkitpro/devkitarm:20260610@sha256:116afba8df8453961de2936ffab20dd441edf4d682856c1ec8b0e53d7ed0bbf5

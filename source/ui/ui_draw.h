@@ -2,7 +2,7 @@
 #define UI_UI_DRAW_H
 
 /*
- * Drawing on the lower screen's framebuffer (T12). Private to source/ui/.
+ * Drawing on the lower screen's framebuffer. Private to source/ui/.
  *
  * The framebuffer is RGB565 and rotated like the top screen's: 240 pixels
  * a column, 320 columns, pixel (x, y) of the screen at x * 240 + 239 - y.

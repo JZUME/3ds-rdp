@@ -1,5 +1,5 @@
 /*
- * The lower-screen pointer (T11): two tabs that drive the remote pointer
+ * The lower-screen pointer: two tabs that drive the remote pointer
  * with the stylus, through rdp_touch_*() (rdp_view.c).
  *
  * Trackpad: a pad over two buttons. Sliding on the pad moves the pointer

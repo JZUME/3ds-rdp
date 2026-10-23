@@ -10,20 +10,20 @@ TOPDIR ?= $(CURDIR)
 include $(DEVKITARM)/3ds_rules
 
 #---------------------------------------------------------------------------------
-# FreeRDP backend (T05). The app is only built with it (T26):
+# FreeRDP backend. The app is only built with it:
 # scripts/freerdp-3ds-build.sh cross-builds FreeRDP, WinPR and OpenSSL and
 # passes FREERDP_PREFIX, WINPR_PREFIX, OPENSSL_PREFIX and COMPAT_INCLUDE.
 # Without them only `make clean` and `make toolchain-info` run.
 #---------------------------------------------------------------------------------
 ifneq ($(strip $(FREERDP_PREFIX)),)
 include $(TOPDIR)/ports/freerdp/freerdp-3ds.mk
-# T08 profile: time FreeRDP's pixel copies and colour conversion (rdp_graphics.c).
+# Profiling: time FreeRDP's pixel copies and colour conversion (rdp_graphics.c).
 RDP_LDFLAGS	:=	-Wl,--wrap=freerdp_image_copy,--wrap=freerdp_image_copy_no_overlap
 else ifneq ($(filter-out clean toolchain-info,$(or $(MAKECMDGOALS),all)),)
 $(error The app needs FreeRDP: build it with scripts/freerdp-3ds-build.sh (BUILD_CIA=1 for the .cia))
 endif
 
-# T19: the system keyboard's shared memory is cleared before it is freed after a password (secret_input.c).
+# The system keyboard's shared memory is cleared before it is freed after a password (secret_input.c).
 SECRET_LDFLAGS	:=	-Wl,--wrap=memalign,--wrap=free
 
 #---------------------------------------------------------------------------------

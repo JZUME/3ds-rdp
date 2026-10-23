@@ -1,16 +1,15 @@
 /*
- * FreeRDP client backend (T05, T06, T07, T08, T13, T18): client entry
- * point, settings, transport and certificate callbacks, credentials, and
- * the connection thread. The graphics callbacks (T07) are in
- * rdp_graphics.c, the graphics pipeline (T18) in rdp_pipeline.c, the input
- * queue (T08) in rdp_input.c, the certificate checks and decisions (T13)
- * in rdp_cert.c and rdp_trust.c.
+ * FreeRDP client backend: client entry point, settings, transport and
+ * certificate callbacks, credentials, and the connection thread. The
+ * graphics callbacks are in rdp_graphics.c, the graphics pipeline in
+ * rdp_pipeline.c, the input queue in rdp_input.c, the certificate checks
+ * and decisions in rdp_cert.c and rdp_trust.c.
  *
  * Threads: rdp_start(), rdp_get_status(), rdp_decide_certificate(),
  * rdp_abort() and rdp_finish() are called by the main thread. Every FreeRDP
  * callback runs on the connection thread. s_lock guards s_status, the
  * certificate decision, and s_context while the connection thread replaces
- * it for the graphics pipeline (T18).
+ * it for the graphics pipeline.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -25,7 +24,7 @@
 #include <unistd.h>
 #include <arpa/inet.h>
 
-/* <3ds.h> (through diag.h) must come before WinPR: see docs/winpr-3ds.md. */
+/* <3ds.h> (through diag.h) must come before WinPR: see docs/porting.md. */
 #include "diag/diag.h"
 #include "platform/net.h"
 #include "rdp/rdp.h"
@@ -44,7 +43,7 @@
 #include <freerdp/settings.h>
 #include <freerdp/transport_io.h>
 
-/* Same directory as diag.log. WinPR's path helpers need no sdmc: prefix (T04). */
+/* Same directory as diag.log. WinPR's path helpers need no sdmc: prefix. */
 #define RDP_CONFIG_PATH "/3ds/3ds-rdp"
 #define RDP_WLOG_FILE DIAG_WLOG_NAME
 #define RDP_WLOG_MAX_BYTES (512 * 1024)
@@ -58,7 +57,7 @@
 /* How long a session event wait may block before re-checking for an abort. */
 #define RDP_EVENT_WAIT_MS 100
 
-/* Hosts remembered as refusing classic graphics, until the app exits (T18). */
+/* Hosts remembered as refusing classic graphics, until the app exits. */
 #define PIPELINE_HOSTS_MAX 8
 
 /* [MS-RDPBCGR] 2.2.1.2.1 selectedProtocol; FreeRDP keeps its names private. */
@@ -85,11 +84,11 @@ static u64 s_stage_start_ms;
 static bool s_cert_decided; /* a callback decided the certificate on this connection */
 static bool s_user_abort;   /* rdp_abort() was called */
 static net_stage s_net_failed; /* where our TCP connect failed; NET_STAGE_COUNT if it did not */
-static bool s_pipeline;     /* this connection attempt offers the graphics pipeline (T18) */
-static bool s_redirected;   /* connecting again inside the session, until it is active (T18) */
+static bool s_pipeline;     /* this connection attempt offers the graphics pipeline */
+static bool s_redirected;   /* connecting again inside the session, until it is active */
 
 /*
- * Hosts that refused classic graphics in this run (T18): the next
+ * Hosts that refused classic graphics in this run: the next
  * connection to one offers the pipeline straight away. Written by the
  * connection thread, read by rdp_start() while none runs.
  */
@@ -130,9 +129,8 @@ const char *rdp_backend_version(void)
 }
 
 /*
- * Heap checkpoints around context creation and connect. Hardware run 2
- * showed about 17 MB in use before TCP on the 3DS, against about 7 MB for
- * the same steps on Linux; these lines show where it is allocated.
+ * Heap checkpoints around context creation and connect, to show where
+ * the memory in use before TCP is allocated.
  */
 static void log_heap(const char *where)
 {
@@ -183,7 +181,7 @@ static void stage_enter(rdp_stage stage)
 
 /* --- Transport callbacks ------------------------------------------------ */
 
-/* net_wait_fn for the T02 connect: give up as soon as FreeRDP is aborted. */
+/* net_wait_fn for net_tcp_connect(): give up as soon as FreeRDP is aborted. */
 static bool tcp_wait(u32 elapsed_ms, u32 timeout_ms)
 {
 	(void)elapsed_ms;
@@ -230,7 +228,7 @@ static void tcp_tune(rdpSettings *settings, int fd)
 /*
  * Replaces freerdp_tcp_default_connect(). FreeRDP's own connect waits for
  * the socket event and then trusts SO_ERROR, both of which misreport on the
- * 3DS (T02). net_tcp_connect() decides by re-calling connect() and peeking.
+ * 3DS. net_tcp_connect() decides by re-calling connect() and peeking.
  */
 static int rdp_tcp_connect(rdpContext *context, rdpSettings *settings, const char *hostname, int port,
 	DWORD timeout)
@@ -250,7 +248,7 @@ static int rdp_tcp_connect(rdpContext *context, rdpSettings *settings, const cha
 	if (fd < 0) {
 		s_net_failed = result.failed_stage;
 		if (result.failed_stage == NET_STAGE_CONNECT && result.error == ETIMEDOUT) {
-			/* The 3DS reports a refused non-blocking connect as a timeout (T02). */
+			/* The 3DS reports a refused non-blocking connect as a timeout. */
 			set_note("timed out: unreachable, filtered or closed port");
 		} else {
 			set_note("%s: %s", net_stage_name(result.failed_stage), net_error_text(&result));
@@ -565,7 +563,7 @@ static void rdp_state_changed(void *context, const StateChangedEventArgs *e)
 	EnterCriticalSection(&s_lock);
 	copy_text(s_status.state, sizeof(s_status.state), freerdp_state_string(e->newState));
 	first_mcs = e->newState >= CONNECTION_STATE_MCS_CREATE_REQUEST && s_status.stage < RDP_STAGE_SESSION;
-	/* A new connection inside the session: a server redirection, as GNOME's Remote Login does after its login screen (T18). */
+	/* A new connection inside the session: a server redirection, as GNOME's Remote Login does after its login screen. */
 	reconnect = e->newState == CONNECTION_STATE_MCS_CREATE_REQUEST && s_status.connected;
 	if (reconnect) {
 		s_redirected = true;
@@ -639,7 +637,7 @@ static BOOL rdp_client_new(freerdp *instance, rdpContext *context)
 	instance->PostConnect = rdp_post_connect;
 	instance->PostDisconnect = rdp_post_disconnect;
 	instance->AuthenticateEx = rdp_authenticate;
-	/* Takes precedence over VerifyCertificateEx and VerifyChangedCertificateEx, and gets the PEM (T13). */
+	/* Takes precedence over VerifyCertificateEx and VerifyChangedCertificateEx, and gets the PEM. */
 	instance->VerifyX509Certificate = rdp_verify_x509;
 	instance->LogonErrorInfo = rdp_logon_error_info;
 	/* libfreerdp-client's defaults prompt on a terminal the 3DS does not have. */
@@ -662,14 +660,14 @@ static int rdp_client_entry(RDP_CLIENT_ENTRY_POINTS *entry)
 
 /* --- Settings ----------------------------------------------------------- */
 
-/* docs/freerdp-audit.md, "Runtime settings the 3DS client must set". */
+/* docs/architecture.md, "Settings the client sets". */
 static bool apply_settings(rdpSettings *settings, const rdp_target *target, bool pipeline)
 {
 	static const struct {
 		FreeRDP_Settings_Keys_Bool key;
 		BOOL value;
 	} bools[] = {
-		/* NLA only: no silent downgrade during the go/no-go work. */
+		/* NLA only: never a silent downgrade. */
 		{ FreeRDP_NlaSecurity, TRUE },
 		{ FreeRDP_TlsSecurity, FALSE },
 		{ FreeRDP_RdpSecurity, FALSE },
@@ -699,7 +697,7 @@ static bool apply_settings(rdpSettings *settings, const rdp_target *target, bool
 	 * The default multitransport flags are still sent in the client's GCC
 	 * data when SupportMultitransport is off. A server then sends its
 	 * multitransport request on a message channel the client never joined,
-	 * and the connection fails at capabilities exchange (seen in T06).
+	 * and the connection fails at capabilities exchange.
 	 */
 	return freerdp_settings_set_uint32(settings, FreeRDP_MultitransportFlags, 0) &&
 		rdp_graphics_settings(settings, target->width, target->height, pipeline) &&
@@ -732,8 +730,8 @@ static void setup_wlog(bool to_file)
 	}
 
 	/*
-	 * Keep it bounded at every connection, not only the first of a run
-	 * (T21): auto-reconnect makes long runs normal. The file is closed for
+	 * Keep it bounded at every connection, not only the first of a run:
+	 * auto-reconnect makes long runs normal. The file is closed for
 	 * the check; WinPR opens it again with the next line.
 	 */
 	WLog_CloseAppender(root);
@@ -772,7 +770,7 @@ void rdp_log_release(void)
 /*
  * The session: wait for the host or for queued input, send the input, then
  * process whatever arrived. Input goes first because it was queued before
- * anything that arrives now. The time spent in FreeRDP is profiled (T08).
+ * anything that arrives now. The time spent in FreeRDP is profiled.
  */
 static void run_session(rdpContext *context)
 {
@@ -877,7 +875,7 @@ const char *rdp_failure_hint(rdp_failure failure)
 }
 
 /*
- * T18: the host sent a Deactivate All before its first Demand Active,
+ * The host sent a Deactivate All before its first Demand Active,
  * refusing the client's capabilities. ports/freerdp/patches/0004 reports
  * that as ERRINFO_SERVER_DENIED_CONNECTION without error info from the
  * host; a host that denies a connection says so in its error info.
@@ -887,7 +885,7 @@ static bool refused_capabilities(UINT32 error, UINT32 info)
 	return error == FREERDP_ERROR_SERVER_DENIED_CONNECTION && info == 0;
 }
 
-/* Why the connection ended (T13), from the stage it reached and what FreeRDP and the host said. */
+/* Why the connection ended, from the stage it reached and what FreeRDP and the host said. */
 static rdp_failure classify(bool connected, bool user_disconnect, UINT32 error, UINT32 info, rdp_stage stage)
 {
 	if (user_disconnect) {
@@ -1025,7 +1023,7 @@ static bool copy_setting(rdpSettings *to, const rdpSettings *from, FreeRDP_Setti
 }
 
 /*
- * The host refused the client's capabilities (T18). GNOME Remote Desktop
+ * The host refused the client's capabilities. GNOME Remote Desktop
  * does that to any client without the graphics pipeline. If this attempt
  * offered classic graphics and the console can run the pipeline, connect
  * again with it in a new context, with the same credentials; FreeRDP keeps
@@ -1112,7 +1110,7 @@ static DWORD WINAPI rdp_thread(LPVOID arg)
 	bool ok;
 	u32 ms;
 
-	/* Classic graphics refused: connect again with the pipeline, which the host may refuse too (T18). */
+	/* Classic graphics refused: connect again with the pipeline, which the host may refuse too. */
 	while (!connected && refused_capabilities(error, freerdp_error_info(context->instance))) {
 		rdpContext *next = refused(context, &connected, &error);
 
@@ -1260,7 +1258,7 @@ bool rdp_start(const rdp_target *target, rdp_credentials *credentials)
 	s_user_abort = false;
 	s_net_failed = NET_STAGE_COUNT;
 	s_redirected = false;
-	/* A host that refused classic graphics earlier in this run gets the pipeline at once (T18). */
+	/* A host that refused classic graphics earlier in this run gets the pipeline at once. */
 	s_pipeline = target->pipeline_allowed && pipeline_host_known(target->host, target->port);
 	s_status.pipeline = s_pipeline;
 	s_start_ms = diag_now_ms();
@@ -1291,7 +1289,7 @@ bool rdp_start(const rdp_target *target, rdp_credentials *credentials)
 
 	/*
 	 * freerdp_settings_new() refuses to create a client context without a
-	 * home directory, and the 3DS has no HOME (T04: "HOME unset"). Point it
+	 * home directory, and the 3DS has no HOME. Point it
 	 * at the app's directory; ConfigPath is still set explicitly below.
 	 */
 	if (getenv("HOME") == NULL && setenv("HOME", RDP_CONFIG_PATH, 0) != 0) {
@@ -1329,7 +1327,7 @@ bool rdp_start(const rdp_target *target, rdp_credentials *credentials)
 			   : (target->pipeline_allowed ? "16 bpp classic, pipeline if refused" : "16 bpp classic"),
 		(unsigned long)target->timeout_ms);
 
-	/* WinPR's CreateThread, so per-thread state is freed when it exits (T04). */
+	/* WinPR's CreateThread, so per-thread state is freed when it exits. */
 	s_thread = CreateThread(NULL, RDP_THREAD_STACK, rdp_thread, s_context, 0, NULL);
 	if (s_thread == NULL) {
 		rdp_finish();
@@ -1372,7 +1370,7 @@ void rdp_abort(void)
 		return;
 	}
 
-	/* Under the lock: the connection thread may replace the context for the graphics pipeline (T18). */
+	/* Under the lock: the connection thread may replace the context for the graphics pipeline. */
 	EnterCriticalSection(&s_lock);
 	if (s_status.running && s_status.note[0] == '\0') {
 		snprintf(s_status.note, sizeof(s_status.note), "aborted by user");

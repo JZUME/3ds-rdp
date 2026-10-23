@@ -10,7 +10,7 @@
 #include "rdp/region.h"
 
 /*
- * Direct RDP client backend on FreeRDP/WinPR (T05, T06, T07, T08, T09).
+ * Direct RDP client backend on FreeRDP/WinPR.
  *
  * One connection at a time. rdp_start() sets up a FreeRDP client context and
  * runs freerdp_connect() on its own WinPR thread; the main thread polls
@@ -20,37 +20,37 @@
  * Credentials are collected before the connection starts and handed to
  * FreeRDP's settings in rdp_start(), which wipes the caller's password. They
  * are never logged. A password reaches the SD card only sealed, when the
- * user turned saved passwords on (T19, rdp/passwords.h).
+ * user turned saved passwords on (rdp/passwords.h).
  *
- * T13 checks an untrusted server certificate again to say why it is not
- * trusted, offers to save the decision (rdp/trust.h), and ends each failed
- * connection with a category the user can act on (rdp_failure).
+ * An untrusted server certificate is checked again to say why it is not
+ * trusted, and the decision can be saved (rdp/trust.h). Each failed
+ * connection ends with a category the user can act on (rdp_failure).
  *
- * Graphics (T07) are classic bitmap updates and drawing orders painted by
+ * Graphics are classic bitmap updates and drawing orders painted by
  * FreeRDP's software GDI into an RGB565 surface of the negotiated desktop
  * size, plus pointer shapes. As each update ends, the surface is copied
  * into a fixed 400 x 240 viewport buffer: one to one if it fits, otherwise
- * scaled down to fit, keeping its shape (T08).
+ * scaled down to fit, keeping its shape.
  *
- * T08 shows that viewport on the top screen and sends input. The main
+ * The view shows that viewport on the top screen and sends input. The main
  * thread queues pointer, wheel and keyboard events; the connection thread
  * sends them between updates, so only that thread ever talks to FreeRDP.
  * Each stage of the graphics path is timed (rdp_perf).
  *
- * T09 tracks what changed as dirty regions of the viewport (rdp/region.h)
- * rather than one bounding box, so the view copies only those tiles.
+ * What changed is tracked as dirty regions of the viewport (rdp/region.h),
+ * so the view copies only those tiles.
  *
- * T10 adds one to one zoom: the viewport then shows a 400 x 240 window of
+ * One to one zoom: the viewport then shows a 400 x 240 window of
  * the desktop, panned by the view (rdp/layout.h, rdp_viewport_zoom()).
  *
- * T18 adds the graphics pipeline for hosts that refuse classic graphics
+ * The graphics pipeline is for hosts that refuse classic graphics
  * (GNOME Remote Desktop). Every connection starts classic. A host that
  * answers the client's capabilities with a Deactivate All instead of its
  * first Demand Active has refused them: on a New 3DS (pipeline_allowed)
  * the connection is made again at 32 bpp with the drdynvc and rdpgfx
  * channels, and the pipeline's surfaces are copied into the same RGB565
  * surface, so the viewport, zoom and dirty regions work as before. AVC is
- * never advertised (T16 deferred it); hosts fall back to RemoteFX
+ * never advertised (no H.264 decoder); hosts fall back to RemoteFX
  * progressive.
  */
 
@@ -73,7 +73,7 @@
 
 typedef enum {
 	RDP_STAGE_SETUP,   /* context, settings, callbacks */
-	RDP_STAGE_TCP,     /* our TCPConnect callback (T02 bounded connect) */
+	RDP_STAGE_TCP,     /* our TCPConnect callback (net_tcp_connect()) */
 	RDP_STAGE_X224,    /* X.224 connection request/confirm, security negotiation */
 	RDP_STAGE_TLS,     /* TLS handshake and server certificate decision */
 	RDP_STAGE_NLA,     /* CredSSP: SPNEGO/NTLMv2 and the TLS public key binding */
@@ -85,7 +85,7 @@ typedef enum {
 	RDP_CERT_REJECT,
 	/* Until the app exits: kept in memory only. */
 	RDP_CERT_ACCEPT,
-	/* Saved on the SD card as well (T13); only when the prompt allows it (can_save). */
+	/* Saved on the SD card as well; only when the prompt allows it (can_save). */
 	RDP_CERT_ACCEPT_SAVE,
 } rdp_cert_decision;
 
@@ -105,7 +105,7 @@ typedef struct {
 } rdp_cert_info;
 
 /*
- * Why a connection ended, in terms the user can act on (T13). The note in
+ * Why a connection ended, in terms the user can act on. The note in
  * rdp_status says more; rdp_failure_title() and rdp_failure_hint() give
  * the words for the screen.
  */
@@ -123,8 +123,8 @@ typedef enum {
 	RDP_FAILURE_CANCELLED,    /* the user aborted before the session */
 	RDP_FAILURE_SERVER,       /* the host ended or refused the session */
 	RDP_FAILURE_LOST,         /* the connection dropped */
-	RDP_FAILURE_CAPABILITIES, /* the host refused the client's capabilities (T18) */
-	RDP_FAILURE_NEEDS_NEW,    /* the host needs the graphics pipeline, and this is not a New 3DS (T18) */
+	RDP_FAILURE_CAPABILITIES, /* the host refused the client's capabilities */
+	RDP_FAILURE_NEEDS_NEW,    /* the host needs the graphics pipeline, and this is not a New 3DS */
 	RDP_FAILURE_OTHER,
 	RDP_FAILURE_COUNT,
 } rdp_failure;
@@ -137,7 +137,7 @@ typedef struct {
 	u16 height;
 	bool log_file;  /* FreeRDP's log goes to rdp-wlog.log; otherwise it is off */
 	/*
-	 * New 3DS only (T18): a host that refuses classic graphics is connected
+	 * New 3DS only: a host that refuses classic graphics is connected
 	 * to again with the graphics pipeline. Otherwise that ends the
 	 * connection with RDP_FAILURE_NEEDS_NEW.
 	 */
@@ -158,7 +158,7 @@ typedef struct {
 } rdp_timing;
 
 /*
- * Where the connection thread's time goes (T08), since activation. paint
+ * Where the connection thread's time goes, since activation. paint
  * contains convert; rx contains paint and copy. decode is paint - convert.
  */
 typedef struct {
@@ -167,7 +167,7 @@ typedef struct {
 	rdp_timing convert; /* inside paint: FreeRDP's pixel copies and colour conversion (freerdp_image_copy*) */
 	rdp_timing copy;    /* EndPaint: the painted rectangles copied into the viewport */
 	rdp_timing send;    /* input events sent */
-	rdp_timing zoom;    /* the viewport laid out again and filled for a zoom or pan (T10) */
+	rdp_timing zoom;    /* the viewport laid out again and filled for a zoom or pan */
 	u32 send_errors;    /* input events FreeRDP refused */
 	u32 input_dropped;  /* input events lost to a full queue */
 	u32 session_ms;     /* activation to now */
@@ -187,7 +187,7 @@ typedef struct {
 	u32 update_seq;   /* that update's viewport_seq */
 } rdp_marker;
 
-/* Graphics pipeline codecs (T18), from the surface commands' codec IDs. */
+/* Graphics pipeline codecs, from the surface commands' codec IDs. */
 typedef enum {
 	RDP_CODEC_UNCOMPRESSED,
 	RDP_CODEC_PROGRESSIVE, /* RemoteFX progressive, v1 and v2: what GNOME sends without AVC */
@@ -195,7 +195,7 @@ typedef enum {
 	RDP_CODEC_PLANAR,
 	RDP_CODEC_CLEARCODEC,
 	RDP_CODEC_ALPHA,
-	RDP_CODEC_AVC,         /* AVC420 and AVC444: never advertised (T16 deferred them), so refused */
+	RDP_CODEC_AVC,         /* AVC420 and AVC444: never advertised, so refused */
 	RDP_CODEC_OTHER,
 	RDP_CODEC_COUNT,
 } rdp_codec;
@@ -208,7 +208,7 @@ typedef struct {
 	rdp_timing decode; /* one surface command decoded into its surface */
 } rdp_codec_stats;
 
-/* The graphics pipeline (T18), since its channel opened. */
+/* The graphics pipeline, since its channel opened. */
 typedef struct {
 	bool open;              /* the rdpgfx channel is open */
 	u32 opens;              /* times it opened: twice after a redirection (GNOME's login screen) */
@@ -226,14 +226,14 @@ typedef struct {
 	rdp_codec_stats codec[RDP_CODEC_COUNT];
 } rdp_pipeline;
 
-/* What the session negotiated and painted (T07). Counts are since activation. */
+/* What the session negotiated and painted. Counts are since activation. */
 typedef struct {
 	bool active;            /* GDI surface allocated: the session is painting */
 	u16 width;              /* negotiated desktop size (the server's Demand Active) */
 	u16 height;
 	u8 color_depth;         /* negotiated bits per pixel */
 	bool classic;           /* no surface commands and no graphics pipeline negotiated */
-	bool pipeline;          /* the graphics pipeline was negotiated (T18) */
+	bool pipeline;          /* the graphics pipeline was negotiated */
 	u32 frames;             /* updates (BeginPaint to EndPaint) that painted something */
 	u32 viewport_frames;    /* of those, the ones that touched the 400 x 240 viewport */
 	u32 first_frame_ms;     /* activation to the end of the first painted update; 0 if none */
@@ -250,7 +250,7 @@ typedef struct {
 	u8 pointer_bpp;
 	u32 pointer_errors;     /* shapes too large for the bounded buffer or not decoded */
 	/*
-	 * Bitmap cache trace (T09): bitmap rectangles received, and of those the
+	 * Bitmap cache trace: bitmap rectangles received, and of those the
 	 * ones whose compressed data repeated one seen recently. The repeats are
 	 * what a bitmap cache could have saved.
 	 */
@@ -261,15 +261,15 @@ typedef struct {
 	u32 snapshots;          /* snapshot sets written to the SD card */
 	bool snapshot_pending;
 	char snapshot_note[48]; /* the last snapshot's result */
-	u32 viewport_seq;       /* updates that changed the viewport (T08) */
+	u32 viewport_seq;       /* updates that changed the viewport */
 	/*
 	 * Where the desktop is in the viewport: all of it, scaled down to fit if
-	 * it is larger (T08), or a window of it one to one (T10).
+	 * it is larger, or a window of it one to one.
 	 */
 	rdp_layout layout;
 	rdp_marker marker;
 	rdp_perf perf;
-	rdp_pipeline gfx;       /* the graphics pipeline, when negotiated (T18) */
+	rdp_pipeline gfx;       /* the graphics pipeline, when negotiated */
 } rdp_graphics;
 
 typedef struct {
@@ -294,7 +294,7 @@ typedef struct {
 	char error_name[64];
 	char note[96];          /* why the last stage stopped, in our words */
 	/*
-	 * T18: caps_refused, the host deactivated before its first Demand
+	 * caps_refused: the host deactivated before its first Demand
 	 * Active, refusing the client's capabilities. pipeline, the connection
 	 * offers the graphics pipeline: connected to again with it after such a
 	 * refusal of classic graphics (pipeline_retry), or straight away to a
@@ -303,7 +303,7 @@ typedef struct {
 	bool caps_refused;
 	bool pipeline;
 	bool pipeline_retry;
-	rdp_failure failure;    /* once finished (T13) */
+	rdp_failure failure;    /* once finished */
 	u32 elapsed_ms;
 	rdp_graphics graphics;
 } rdp_status;
@@ -330,19 +330,19 @@ void rdp_abort(void);
  * Write the surface, the viewport and the current pointer as BMP files next
  * to diag.log (desktop.bmp, viewport.bmp, pointer.bmp), from the connection
  * thread between updates. Only while file logging is on, otherwise nothing:
- * a diagnostic, never written unasked (T20).
+ * a diagnostic, never written unasked.
  */
 void rdp_request_snapshot(void);
 
 /* Join the connection thread and free the context. Blocks until it ends. */
 void rdp_finish(void);
 
-/* --- Display (T08), main thread ------------------------------------------ */
+/* --- Display, main thread ------------------------------------------------ */
 
 /*
  * Lock the 400 x 240 RGB565 viewport (row-major, 400 pixels a row) and
- * report the tiles that changed since the last call (T09), the latest
- * viewport_seq and the layout the viewport holds now (T10). NULL without a
+ * report the tiles that changed since the last call, the latest
+ * viewport_seq and the layout the viewport holds now. NULL without a
  * session; otherwise the caller must call rdp_viewport_release() soon: the
  * connection thread waits for it.
  */
@@ -350,8 +350,8 @@ const u16 *rdp_viewport_acquire(rdp_region *changed, u32 *seq, rdp_layout *layou
 void rdp_viewport_release(void);
 
 /*
- * Show the desktop to fit or one to one from desktop pixel (pan_x, pan_y)
- * (T10), kept on the desktop. The connection thread redraws the viewport
+ * Show the desktop to fit or one to one from desktop pixel (pan_x, pan_y),
+ * kept on the desktop. The connection thread redraws the viewport
  * between updates, marks it all changed, and keeps the zoom across a resize.
  * A new session starts in fit.
  */
@@ -378,7 +378,7 @@ bool rdp_cursor_get(u32 *generation, rdp_cursor *out);
 /* The host moved the pointer since *generation: true, with the position. */
 bool rdp_pointer_moved(u32 *generation, u16 *x, u16 *y);
 
-/* --- Input (T08), main thread --------------------------------------------- */
+/* --- Input, main thread --------------------------------------------------- */
 
 typedef enum {
 	RDP_BUTTON_LEFT,
@@ -406,7 +406,7 @@ bool rdp_input_button(rdp_button button, bool down, u16 x, u16 y);
 bool rdp_input_wheel(int steps, u16 x, u16 y);
 bool rdp_input_key(rdp_key key, bool down, bool repeat);
 /*
- * Any key by its scancode (T12): scan code set 1, plus 0x100 for an
+ * Any key by its scancode: scan code set 1, plus 0x100 for an
  * extended key, as FreeRDP's RDP_SCANCODE_* values. It is the key's place
  * on the keyboard: the character it makes is up to the host's layout.
  */
@@ -416,7 +416,7 @@ size_t rdp_input_text(const char *utf8);
 
 const char *rdp_key_name(rdp_key key);
 
-/* --- Lower-screen pointer (T11), main thread ------------------------------ */
+/* --- Lower-screen pointer, main thread ------------------------------------ */
 
 /*
  * The Trackpad and Touch tabs (source/ui) move the same pointer as the
@@ -464,7 +464,7 @@ bool rdp_session_update(u32 keys_down, u32 keys_held, u32 keys_up);
 void rdp_session_shutdown(void);
 /*
  * Between connections: stop FreeRDP's log and close rdp-wlog.log, so
- * turning Logging off can delete it (T21). The next rdp_start() with
+ * turning Logging off can delete it. The next rdp_start() with
  * log_file set starts it again.
  */
 void rdp_log_release(void);

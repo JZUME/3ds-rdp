@@ -10,7 +10,7 @@
 #include "rdp/region.h"
 
 /*
- * The lower screen (T12, T11, T13): tabs picked by touching the tab bar.
+ * The lower screen: tabs picked by touching the tab bar.
  * Choosing a host shows Hosts, Settings and Logs; a connection, from its
  * start until it is closed, Keys, Pad, Touch and Logs. Each change goes
  * back to the first of them.
@@ -19,9 +19,9 @@
  *   desktop as scancodes, with sticky modifiers.
  * - Pad: a trackpad with Left and Right buttons for the remote pointer.
  * - Touch: a copy of the top screen; touching it points and clicks there.
- * - Logs: the session panel and the diag log (T08). While another tab is
+ * - Logs: the session panel and the diag log. While another tab is
  *   shown they go on printing off-screen and come back whole.
- * - Hosts (shown at start, T13): the connection profiles.
+ * - Hosts (shown at start): the connection profiles.
  * - Settings: the CPU speed, default desktop size, logging to the SD card,
  *   and Help (version, model, screens, libraries).
  *
@@ -42,7 +42,7 @@ void ui_profile_desktop(const profile *p, u16 *width, u16 *height);
 /* "800x480", or "default 400x240". */
 const char *ui_profile_size_name(const profile *p);
 
-/* After net_init(): the first profile may come from the T02 harness's old settings. */
+/* After ui_settings_init(): load the profiles and draw the first tab. */
 void ui_init(void);
 
 /* Once a frame, with the frame's buttons: the tab bar and the keyboard read the touchscreen. */
@@ -61,7 +61,7 @@ void ui_input_enable(bool enabled);
 /* A click or a D-pad key has ended: modifiers latched for one key are released. */
 void ui_keyboard_used(void);
 
-/* --- Connection profiles (T13), kept by the Hosts tab ------------------------ */
+/* --- Connection profiles, kept by the Hosts tab ------------------------------ */
 
 /* The selected profile; NULL if there is none yet. */
 const profile *ui_profile(void);
@@ -91,7 +91,7 @@ void ui_top_update(u32 keys_down);
 
 /*
  * The top screen was drawn from the viewport (row-major, 400 pixels a row):
- * the Touch tab copies the rectangles that changed (T11). rdp_view.c calls
+ * the Touch tab copies the rectangles that changed. rdp_view.c calls
  * it every frame while it holds the viewport.
  */
 void ui_touch_mirror(const u16 *viewport, const rdp_rect *rects, size_t count);

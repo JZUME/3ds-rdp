@@ -2,7 +2,7 @@
 #define RDP_REGION_H
 
 /*
- * Dirty regions of the 400 x 240 viewport (T09): a fixed grid of 8 x 8
+ * Dirty regions of the 400 x 240 viewport: a fixed grid of 8 x 8
  * pixel tiles, one bit each, so a region never allocates, never overflows
  * and copes with any number of overlapping rectangles. Adding a rectangle
  * marks every tile it touches and grows the region's exact bounding box;

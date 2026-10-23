@@ -2,7 +2,7 @@
 #define RDP_RDP_VIEW_H
 
 /*
- * Desktop view (T08, T09, T10, T11): the session's viewport on the top
+ * Desktop view: the session's viewport on the top
  * screen, the 3DS buttons and the lower-screen pointer (rdp_touch_*() in
  * rdp/rdp.h) as pointer and keyboard input, and the session panel on the
  * bottom screen. Main thread only; rdp_session.c drives it.
@@ -11,13 +11,13 @@
 #include "rdp/rdp.h"
 
 /*
- * How the viewport reaches the screen (T09). dirty is the default; the
+ * How the viewport reaches the screen. dirty is the default; the
  * others are there to compare it with. The mode is kept across sessions.
  */
 typedef enum {
 	RDP_RENDER_DIRTY, /* only the tiles that changed, and the cursor's */
 	RDP_RENDER_CHECK, /* dirty, then the whole screen compared with the viewport: stale pixels are counted and repaired */
-	RDP_RENDER_BOX,   /* one bounding box of the changed tiles a frame, as T08 did */
+	RDP_RENDER_BOX,   /* one bounding box of the changed tiles a frame */
 	RDP_RENDER_FULL,  /* the whole viewport and the cursor every frame: simple and known to be correct */
 	RDP_RENDER_COUNT,
 } rdp_render_mode;
@@ -27,7 +27,7 @@ rdp_render_mode rdp_view_render(void);
 const char *rdp_view_render_name(rdp_render_mode mode);
 
 /*
- * Fit or one to one (T10): Y on the desktop switches. Kept across sessions;
+ * Fit or one to one: Y on the desktop switches. Kept across sessions;
  * one to one, the shown part of the desktop follows the pointer.
  */
 rdp_zoom rdp_view_zoom(void);

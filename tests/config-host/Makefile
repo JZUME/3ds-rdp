@@ -1,5 +1,5 @@
-# Host test of the T13 profiles, the app settings, saved certificate decisions,
-# certificate checks and the T19 saved passwords: the real config_file.c,
+# Host test of the profiles, the app settings, saved certificate decisions,
+# certificate checks and the saved passwords: the real config_file.c,
 # profiles.c, known_hosts.c, credentials.c, rdp_trust.c, rdp_cert.c and
 # rdp_passwords.c, built for Linux against a stand-in for libctru and the
 # system's OpenSSL, with ASan and UBSan.

@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 jobs:
-  # The app needs FreeRDP (T26): freerdp-3ds.yml builds and uploads it, release.yml releases it.
+  # The app needs FreeRDP: freerdp-3ds.yml builds and uploads it, release.yml releases it.
   pins:
     # Every devkitARM job and the devcontainer use the image pinned in scripts/freerdp-pins.sh.
     runs-on: ubuntu-latest
@@ -20,7 +20,7 @@ jobs:
         run: ./scripts/check-image-pin.sh
 
   view-host:
-    # The desktop presentation (T09) on Linux, with ASan and UBSan: no devkitARM needed.
+    # The desktop presentation on Linux, with ASan and UBSan: no devkitARM needed.
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -30,7 +30,7 @@ jobs:
         run: make -C tests/view-host
 
   diag-host:
-    # The diagnostic log's bounds and its deletion when Logging is turned off (T21) on Linux, with ASan and UBSan.
+    # The diagnostic log's bounds and its deletion when Logging is turned off on Linux, with ASan and UBSan.
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -40,7 +40,7 @@ jobs:
         run: make -C tests/diag-host
 
   config-host:
-    # The connection profiles, saved certificate decisions, certificate checks (T13) and saved passwords (T19) on Linux, with ASan and UBSan.
+    # The connection profiles, saved certificate decisions, certificate checks and saved passwords on Linux, with ASan and UBSan.
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

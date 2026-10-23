@@ -1,6 +1,6 @@
 /*
  * The system keyboard's shared memory, cleared before it is freed while a
- * password is typed (platform_secret_input(), T19). The Makefile links with
+ * password is typed (platform_secret_input()). The Makefile links with
  * --wrap=memalign,--wrap=free, so every memalign() and free() in the app,
  * libctru and the libraries comes here first. Outside a password prompt
  * this is one comparison each.

@@ -1,5 +1,5 @@
 /*
- * Connection profiles (T13). The file, as written:
+ * Connection profiles. The file, as written:
  *
  *   # 3DS RDP connection profiles. Passwords are never stored here.
  *   selected=0

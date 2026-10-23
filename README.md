@@ -4,7 +4,7 @@ A native Homebrew Remote Desktop (RDP) client for the Nintendo 3DS. It connects 
 
 The remote desktop is shown on the top screen. The lower screen has a PC keyboard, a trackpad and a touch copy of the desktop. The Circle Pad, buttons and D-pad also drive the pointer and keys. Connection profiles and certificate decisions are saved to the SD card. Saving passwords is optional and off by default.
 
-A New 3DS or New 2DS XL is recommended. Hosts that only offer the RDP graphics pipeline, such as GNOME Remote Desktop, need a New console. See [docs/compatibility-3ds.md](docs/compatibility-3ds.md) for which hosts and consoles have been tested.
+A New 3DS or New 2DS XL is recommended. Hosts that only offer the RDP graphics pipeline, such as GNOME Remote Desktop, need a New console. See [docs/compatibility.md](docs/compatibility.md) for which hosts and consoles have been tested.
 
 ## Install
 
@@ -63,7 +63,13 @@ The app is only built this way: a plain `make` stops and points to the script.
 
 On GitHub, the **3DS FreeRDP cross-build** workflow uploads both as the `freerdp-3ds` artifact, and each release has them attached.
 
-More detail on the port, the controls and the hardware test procedures is in [docs/](docs/).
+## More detail
+
+- [How the client works](docs/architecture.md): threads, the connection, graphics and input
+- [FreeRDP, WinPR and OpenSSL on the 3DS](docs/porting.md): the build profile, the platform module and the patches
+- [Building and testing](docs/building.md): toolchain pins, the build scripts, host tests and CI
+- [Compatibility](docs/compatibility.md): tested hosts and consoles, and the release checklist
+- [Security and stored data](docs/security.md): files on the SD card, certificates, saved passwords and logs
 
 ---
 

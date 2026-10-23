@@ -1,5 +1,5 @@
 /*
- * The lower-screen PC keyboard (T12): a US ANSI layout on two pages of
+ * The lower-screen PC keyboard: a US ANSI layout on two pages of
  * five rows, sent to the host as scancodes (rdp_input_scancode()), so
  * Ctrl, Alt and Win shortcuts work as on a PC.
  *

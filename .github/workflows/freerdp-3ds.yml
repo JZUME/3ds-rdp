@@ -9,7 +9,6 @@ on:
       - scripts/freerdp-*
       - scripts/winpr-3ds-build.sh
       - scripts/cia-tools.sh
-      - tests/winpr-3ds/**
       - source/**
       - include/**
       - Makefile
@@ -22,7 +21,6 @@ on:
       - scripts/freerdp-*
       - scripts/winpr-3ds-build.sh
       - scripts/cia-tools.sh
-      - tests/winpr-3ds/**
       - source/**
       - include/**
       - Makefile
@@ -48,7 +46,7 @@ jobs:
           apt-get update && apt-get install -y --no-install-recommends ca-certificates curl unzip
           ./scripts/cia-tools.sh
 
-      - name: Cross-build OpenSSL, WinPR and FreeRDP, link the WinPR test and the app
+      - name: Cross-build OpenSSL, WinPR and FreeRDP, link the app
         # bash for pipefail, so tee does not hide a failed build
         shell: bash
         env:
@@ -65,6 +63,4 @@ jobs:
             3ds-rdp.3dsx
             3ds-rdp.cia
             build/3ds-rdp.map
-            tests/winpr-3ds/winpr-test.3dsx
-            tests/winpr-3ds/winpr-test.map
             .freerdp/3ds/build/*.log

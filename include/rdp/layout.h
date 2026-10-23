@@ -2,7 +2,7 @@
 #define RDP_LAYOUT_H
 
 /*
- * Where the desktop is in the 400 x 240 viewport (T08, T10), and the copy
+ * Where the desktop is in the 400 x 240 viewport, and the copy
  * of painted desktop pixels into it.
  *
  * Fit shows the whole desktop: one to one at the top left if it fits,
@@ -60,7 +60,7 @@ int rdp_layout_view_x(const rdp_layout *layout, int p);
 int rdp_layout_view_y(const rdp_layout *layout, int p);
 
 /*
- * The inverse (T11): the desktop column (row) that viewport column (row) v
+ * The inverse: the desktop column (row) that viewport column (row) v
  * shows, for a touch. Scaled, the middle of v's block of desktop pixels;
  * one to one, v moved by the pan. A v outside the desktop's place in the
  * viewport (a letterbox bar) counts as its nearest edge. So
@@ -71,7 +71,7 @@ int rdp_layout_desk_x(const rdp_layout *layout, int v);
 int rdp_layout_desk_y(const rdp_layout *layout, int v);
 
 /*
- * Scaled (T08): viewport column x of the layout averages desktop columns
+ * Scaled: viewport column x of the layout averages desktop columns
  * cols[x] to cols[x + 1] - 1, rows likewise; a box filter over whole
  * pixels, so a 1.5x scale alternates 1 and 2 pixel spans. recip[n] is
  * 65536 / n for averaging n pixels without a division (the ARM11 has no

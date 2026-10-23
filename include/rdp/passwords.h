@@ -8,11 +8,11 @@
 #include "config/profiles.h"
 
 /*
- * Saved passwords (T19), optional and off by default (the Settings tab's
+ * Saved passwords, optional and off by default (the Settings tab's
  * Passwords). The app's side of config/credentials.h: the store, the key
  * from this console's secret (platform_console_secret()), and the rules.
  *
- * - Off: nothing is read or written, as in T13. Turning it off deletes the
+ * - Off: nothing is read or written. Turning it off deletes the
  *   file and clears the store in memory.
  * - Only a profile with a user name can have a saved password; it is
  *   bound to the profile's host, port and user name. Changing any of them,

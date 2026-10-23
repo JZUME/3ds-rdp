@@ -1,6 +1,6 @@
 /*
- * Host test of the T13 connection profiles, the saved certificate
- * decisions, the certificate checks and the T19 saved passwords: the real
+ * Host test of the connection profiles, the saved certificate
+ * decisions, the certificate checks and the saved passwords: the real
  * config_file.c, profiles.c, known_hosts.c, credentials.c, rdp_trust.c,
  * rdp_cert.c and rdp_passwords.c, built for Linux with ASan and UBSan and
  * the system's OpenSSL.
@@ -343,7 +343,7 @@ static void test_settings(void)
 	CHECK(memcmp(&again, &s, sizeof(s)) == 0);
 	CHECK(!exists(SETTINGS_FILE ".tmp"));
 
-	/* Saved passwords (T19): off unless the file says on. */
+	/* Saved passwords: off unless the file says on. */
 	write_file(SETTINGS_FILE, "passwords=on\n");
 	CHECK(settings_load(&s, SETTINGS_FILE, &skipped) && skipped == 0 && s.passwords);
 	CHECK(settings_save(&s, SETTINGS_FILE));
@@ -711,7 +711,7 @@ static void test_certificates(void)
 	free_cert(&self_renewed);
 }
 
-/* --- Saved passwords (T19) ---------------------------------------------------- */
+/* --- Saved passwords ---------------------------------------------------------- */
 
 #define PW_A "correct horse battery staple"
 #define PW_B "Tr0ub4dor&3"
@@ -973,7 +973,7 @@ static void test_passwords(void)
 	memset(&list, 0, sizeof(list));
 	CHECK(profile_list_add(&list, &home) && profile_list_add(&list, &work) && profile_list_add(&list, &anon));
 
-	/* Off: nothing read, nothing written, as in T13. */
+	/* Off: nothing read, nothing written. */
 	passwords_init(false, &list);
 	CHECK(!passwords_enabled());
 	CHECK(!passwords_hold(&home, PW_A) && !passwords_holding());

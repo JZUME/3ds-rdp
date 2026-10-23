@@ -1,5 +1,5 @@
 /*
- * The graphics pipeline for the FreeRDP backend (T18). When the host opens
+ * The graphics pipeline for the FreeRDP backend. When the host opens
  * the rdpgfx dynamic channel, FreeRDP's GDI takes the pipeline's surfaces,
  * decodes their surface commands and copies each finished frame into the
  * GDI surface between BeginPaint and EndPaint, as a classic update would
@@ -16,7 +16,7 @@
 #include <stdio.h>
 #include <string.h>
 
-/* <3ds.h> (through diag.h) must come before WinPR: see docs/winpr-3ds.md. */
+/* <3ds.h> (through diag.h) must come before WinPR: see docs/porting.md. */
 #include "diag/diag.h"
 #include "rdp_pipeline.h"
 

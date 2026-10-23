@@ -1,5 +1,5 @@
 /*
- * Saved passwords (T19): the rules in rdp/passwords.h on the store in
+ * Saved passwords: the rules in rdp/passwords.h on the store in
  * config/credentials.c. Built with FreeRDP (it needs OpenSSL), and in
  * tests/config-host.
  */

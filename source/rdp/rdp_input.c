@@ -1,10 +1,10 @@
 /*
- * Input for the FreeRDP backend (T08): pointer, wheel and keyboard events
+ * Input for the FreeRDP backend: pointer, wheel and keyboard events
  * queued by the main thread and sent by the connection thread.
  *
  * Only the connection thread calls FreeRDP. Whether a SOC call on one
  * thread delays another thread's send() on the same socket is still open
- * (docs/winpr-3ds.md), and FreeRDP's transport is driven from that thread
+ * (docs/porting.md), and FreeRDP's transport is driven from that thread
  * anyway. The main thread queues an event and sets s_event, which
  * rdp_client.c adds to the session's wait; the connection thread then
  * sends everything queued, in order, before it reads the next update.
@@ -15,7 +15,7 @@
  */
 #include <string.h>
 
-/* <3ds.h> (through diag.h) must come before WinPR: see docs/winpr-3ds.md. */
+/* <3ds.h> (through diag.h) must come before WinPR: see docs/porting.md. */
 #include "diag/diag.h"
 #include "rdp_graphics.h"
 #include "rdp_input.h"

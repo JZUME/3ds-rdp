@@ -2,7 +2,7 @@
 #define RDP_RDP_CERT_H
 
 /*
- * A server certificate taken apart with OpenSSL (T13), for the prompt and
+ * A server certificate taken apart with OpenSSL, for the prompt and
  * the trust decision. Private to source/rdp/. Uses only OpenSSL, so
  * tests/config-host runs it on Linux against certificates it makes.
  */
