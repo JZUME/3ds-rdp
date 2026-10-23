@@ -1,7 +1,7 @@
 /*
  * Saved passwords (T19): the rules in rdp/passwords.h on the store in
  * config/credentials.c. Built with FreeRDP (it needs OpenSSL), and in
- * tests/config-host; rdp_stub.c stands in for a plain `make`.
+ * tests/config-host.
  */
 #include <stdio.h>
 #include <string.h>
@@ -78,11 +78,6 @@ static bool profile_matches(const profile_list *profiles, const cred_entry *e)
 		}
 	}
 	return false;
-}
-
-bool passwords_supported(void)
-{
-	return true;
 }
 
 void passwords_init(bool enabled, const profile_list *profiles)

@@ -86,8 +86,6 @@ The client tells the host its keyboard is US English (`KeyboardLayout` 0x0409, s
 | `source/platform/platform.c` | The tab bar's rows above the console windows; the off-screen console buffer |
 | `source/rdp/rdp_input.c` | `rdp_input_scancode()`: any scancode into the T08 queue |
 
-The keyboard is in both builds; in a plain `make` (no FreeRDP) it stays at `no desktop`.
-
 ## Hardware test procedure
 
 1. Build with `scripts/freerdp-3ds-build.sh` (or download the `freerdp-3ds` CI artifact) and copy `3ds-rdp.3dsx` to `sdmc:/3ds/`. Use the Windows host from T08 with the English (United States) keyboard layout.

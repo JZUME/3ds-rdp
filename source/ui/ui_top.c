@@ -54,8 +54,7 @@ void ui_top_draw(void)
 		row(ROW_FIRST + 5, "sockets unavailable");
 	}
 
-	snprintf(line, sizeof(line), "SELECT connect%s   START exit", rdp_session_available() ? "" : " (not built)");
-	row(ROW_LAST - 3, line);
+	row(ROW_LAST - 3, "SELECT connect   START exit");
 	row(ROW_LAST - 2, "X edit host   Y edit port   \x18/\x19 profile");
 	row(ROW_LAST - 1, "CPU, logging, help: Settings tab");
 }

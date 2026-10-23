@@ -317,7 +317,7 @@ const char *rdp_failure_title(rdp_failure failure);
 /* What to try next: at most 2 lines of 48 characters, split at '\n'. */
 const char *rdp_failure_hint(rdp_failure failure);
 
-/* "FreeRDP 3.32.2, OpenSSL 3.5.9" or similar; says so when FreeRDP is not linked. */
+/* "FreeRDP 3.32.2, OpenSSL 3.5.9" or similar. */
 const char *rdp_backend_version(void);
 
 /* Wipes credentials->password whether or not it succeeds. */
@@ -452,11 +452,7 @@ void rdp_wipe(void *buffer, size_t size);
  * connection ends, A connects to the same profile again. With saved
  * passwords on, a lost session is connected to again on its own a few
  * times; a saved password the host refuses is never retried.
- *
- * Without FreeRDP in the build (plain `make`) rdp_session_available() is
- * false and nothing starts.
  */
-bool rdp_session_available(void);
 bool rdp_session_active(void);
 void rdp_session_start(const profile *target, u32 timeout_ms);
 /*

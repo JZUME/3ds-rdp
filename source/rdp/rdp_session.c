@@ -94,11 +94,6 @@ static u32 s_retries;
 /* When the next one starts; 0 while none is counting down. */
 static u64 s_retry_at_ms;
 
-bool rdp_session_available(void)
-{
-	return true;
-}
-
 bool rdp_session_active(void)
 {
 	return s_active;

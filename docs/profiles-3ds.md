@@ -184,7 +184,7 @@ The logs are written only with **Logging** on (Settings tab; off by default). [T
 | `source/ui/ui_hosts.c` | The Hosts tab |
 | `source/diag/net_harness.c` | The TCP probe now uses the selected profile |
 
-The `.3dsx` grows from 3,432,396 to 3,451,376 bytes in the FreeRDP build (+18,980) and from 227,532 to 238,916 in a plain `make`. The new state is about 17 KB of static data (the saved list, a copy for the save, its text buffer and the profiles), kept off the main thread's stack.
+The `.3dsx` grows from 3,432,396 to 3,451,376 bytes (+18,980). The new state is about 17 KB of static data (the saved list, a copy for the save, its text buffer and the profiles), kept off the main thread's stack.
 
 ## Host test
 
@@ -198,7 +198,7 @@ The `.3dsx` grows from 3,432,396 to 3,451,376 bytes in the FreeRDP build (+18,98
 
 ## Desktop loopback check
 
-As in [T06](nla-3ds.md#desktop-loopback-check), `rdp_client.c`, `rdp_graphics.c`, `rdp_input.c`, the new files and the layout and region code were compiled **unchanged** for Linux against Ubuntu's FreeRDP 3.32.1 (the 3DS build pins 3.32.2), with ASan and UBSan, host stand-ins for `<3ds.h>`, `diag` and `net_tcp_connect()`, and a driver playing the probe's part (none committed). The server was `freerdp-shadow-cli3` 3.32.1 on Xvfb with NLA through a SAM file, its certificate swapped between cases. The 3DS cross-build (`scripts/freerdp-3ds-build.sh` in the `devkitpro/devkitarm` image) builds the final source with no new warnings, and so does a plain `make`.
+As in [T06](nla-3ds.md#desktop-loopback-check), `rdp_client.c`, `rdp_graphics.c`, `rdp_input.c`, the new files and the layout and region code were compiled **unchanged** for Linux against Ubuntu's FreeRDP 3.32.1 (the 3DS build pins 3.32.2), with ASan and UBSan, host stand-ins for `<3ds.h>`, `diag` and `net_tcp_connect()`, and a driver playing the probe's part (none committed). The server was `freerdp-shadow-cli3` 3.32.1 on Xvfb with NLA through a SAM file, its certificate swapped between cases. The 3DS cross-build (`scripts/freerdp-3ds-build.sh` in the `devkitpro/devkitarm` image) builds the final source with no new warnings.
 
 | Case | Result |
 | --- | --- |
