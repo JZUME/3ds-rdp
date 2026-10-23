@@ -78,7 +78,7 @@ run_logged "${OUT}/build/freerdp-build.log" cmake --build "${FREERDP_BUILD}" -j 
 run_logged "${OUT}/build/freerdp-install.log" cmake --install "${FREERDP_BUILD}"
 
 # --- App .3dsx ----------------------------------------------------------------
-# The objects differ from a plain `make` (stub backend), so always start clean.
+# Always start clean, so no object from an earlier build is linked.
 log "linking 3ds-rdp.3dsx with the FreeRDP backend"
 make -C "${ROOT}" clean >/dev/null
 app_targets=(all)
@@ -90,8 +90,8 @@ run_logged "${OUT}/build/app.log" make -C "${ROOT}" -j"${JOBS}" "${app_targets[@
 ELF="${ROOT}/3ds-rdp.elf"
 MAP="${ROOT}/build/3ds-rdp.map"
 symbols="$(arm-none-eabi-nm "${ELF}")"
-# Weakly referenced symbols (see winpr-3ds.mk), and proof that the real
-# FreeRDP core, not the stub backend, is in the binary, with the graphics
+# Weakly referenced symbols (see winpr-3ds.mk), and proof that the
+# FreeRDP core is in the binary, with the graphics
 # pipeline's channels and its RemoteFX progressive decoder (T18).
 for symbol in getentropy _getentropy_r __syscall_tls_create __syscall_tls_set __syscall_tls_get \
 	__syscall_tls_delete freerdp_connect nla_client_begin freerdp_tls_connect SSL_connect gdi_init rdp_start \

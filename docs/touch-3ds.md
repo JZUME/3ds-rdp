@@ -107,7 +107,6 @@ A tap and a hold's right click are a press and a release in the same frame. A ta
 | `source/ui/ui.c` | Four tabs, the narrower tab bar, touch dispatch, `ui_input_enable()` (was `ui_keyboard_enable()`) and `ui_touch_mirror()` |
 | `source/rdp/rdp_view.c` | `rdp_touch_move()`, `rdp_touch_point()`, `rdp_touch_scroll()`, `rdp_touch_button()`, `rdp_touch_click()`; the two holders per button; following with no margin after a touch; the copy called from the presentation |
 | `source/rdp/rdp_layout.c` | `rdp_layout_desk_x()`, `rdp_layout_desk_y()` |
-| `source/rdp/rdp_stub.c` | The `rdp_touch_*()` calls in a plain `make` (no FreeRDP): nothing to point at |
 
 ## Checks on Linux
 

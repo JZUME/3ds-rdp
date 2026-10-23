@@ -444,8 +444,7 @@ void rdp_wipe(void *buffer, size_t size);
 
 /*
  * Top-screen connection probe built on the backend (T05, T06, T07). The main loop
- * hands it the frame's input while it is active. Without FreeRDP in the
- * build (plain `make`) rdp_probe_available() is false and nothing starts.
+ * hands it the frame's input while it is active.
  * Once the session paints, it shows the desktop on the top screen and
  * turns the 3DS buttons into pointer and keyboard input (T08).
  *
@@ -457,7 +456,6 @@ void rdp_wipe(void *buffer, size_t size);
  * of the keyboard, and a lost session is connected to again on its own a
  * few times. A saved password the host refuses is never retried.
  */
-bool rdp_probe_available(void);
 const char *rdp_probe_backend(void);
 bool rdp_probe_active(void);
 void rdp_probe_start(const profile *target, u32 timeout_ms);

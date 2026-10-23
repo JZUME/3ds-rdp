@@ -107,7 +107,7 @@ The glyph cache stays off for the same reason: Windows draws text as bitmaps wit
 
 ### Host test of the presentation (committed)
 
-[`tests/view-host/`](../tests/view-host) builds the real `rdp_view.c` and `rdp_region.c` for Linux with ASan and UBSan, against stand-ins for libctru, diag, platform and the backend's viewport, cursor and input calls, and drives scripted sessions. After **every frame** it compares the framebuffer (rotated, as on the 3DS) with an independent reference: the viewport with the cursor blended over it exactly once, at the screen pixel computed from the box filter's own block tables. `make -C tests/view-host` runs it; CI runs it on every push (`view-host` job in [`build.yml`](../.github/workflows/build.yml)).
+[`tests/view-host/`](../tests/view-host) builds the real `rdp_view.c` and `rdp_region.c` for Linux with ASan and UBSan, against stand-ins for libctru, diag, platform and the backend's viewport, cursor and input calls, and drives scripted sessions. After **every frame** it compares the framebuffer (rotated, as on the 3DS) with an independent reference: the viewport with the cursor blended over it exactly once, at the screen pixel computed from the box filter's own block tables. `make -C tests/view-host` runs it; CI runs it on every push (`view-host` job in the Checks workflow, [`build.yml`](../.github/workflows/build.yml)).
 
 | Part | What it does | Result |
 | --- | --- | --- |
@@ -144,7 +144,7 @@ The stand-ins and driver are not committed (they need the reference build). This
 
 ### 3DS build
 
-`scripts/freerdp-3ds-build.sh` in `devkitpro/devkitarm` builds `3ds-rdp.3dsx` at **3,426,236 bytes** (5,332 more than before this change); `.bss` grows by 10.6 KB (the rectangle buffer and the trace table). No warnings from the client's own files. A plain `make` builds without FreeRDP (219,952 bytes).
+`scripts/freerdp-3ds-build.sh` in `devkitpro/devkitarm` builds `3ds-rdp.3dsx` at **3,426,236 bytes** (5,332 more than before this change); `.bss` grows by 10.6 KB (the rectangle buffer and the trace table). No warnings from the client's own files.
 
 ## Hardware test procedure
 

@@ -94,11 +94,6 @@ static u32 s_retries;
 /* When the next one starts; 0 while none is counting down. */
 static u64 s_retry_at_ms;
 
-bool rdp_probe_available(void)
-{
-	return true;
-}
-
 const char *rdp_probe_backend(void)
 {
 	return rdp_backend_version();

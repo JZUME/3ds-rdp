@@ -10,20 +10,17 @@ TOPDIR ?= $(CURDIR)
 include $(DEVKITARM)/3ds_rules
 
 #---------------------------------------------------------------------------------
-# FreeRDP backend (T05). A plain `make` builds source/rdp/rdp_stub.c instead.
+# FreeRDP backend (T05). The app is only built with it (T26):
 # scripts/freerdp-3ds-build.sh cross-builds FreeRDP, WinPR and OpenSSL and
 # passes FREERDP_PREFIX, WINPR_PREFIX, OPENSSL_PREFIX and COMPAT_INCLUDE.
-# Run `make clean` when switching between the two.
+# Without them only `make clean` and `make toolchain-info` run.
 #---------------------------------------------------------------------------------
 ifneq ($(strip $(FREERDP_PREFIX)),)
 include $(TOPDIR)/ports/freerdp/freerdp-3ds.mk
-RDP_EXCLUDE	:=	rdp_stub.c
 # T08 profile: time FreeRDP's pixel copies and colour conversion (rdp_graphics.c).
 RDP_LDFLAGS	:=	-Wl,--wrap=freerdp_image_copy,--wrap=freerdp_image_copy_no_overlap
-else
-# Saved passwords (T19) need OpenSSL too: rdp_stub.c says the build has none.
-RDP_EXCLUDE	:=	rdp_cert.c rdp_client.c rdp_graphics.c rdp_input.c rdp_layout.c rdp_passwords.c rdp_pipeline.c rdp_probe.c \
-			rdp_region.c rdp_view.c credentials.c
+else ifneq ($(filter-out clean toolchain-info,$(or $(MAKECMDGOALS),all)),)
+$(error The app needs FreeRDP: build it with scripts/freerdp-3ds-build.sh (BUILD_CIA=1 for the .cia))
 endif
 
 # T19: the system keyboard's shared memory is cleared before it is freed after a password (secret_input.c).
@@ -116,7 +113,7 @@ export VPATH	:=	$(foreach dir,$(SOURCES),$(CURDIR)/$(dir)) \
 
 export DEPSDIR	:=	$(CURDIR)/$(BUILD)
 
-CFILES		:=	$(filter-out $(RDP_EXCLUDE),$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.c))))
+CFILES		:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.c)))
 CPPFILES	:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.cpp)))
 SFILES		:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.s)))
 PICAFILES	:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.v.pica)))
