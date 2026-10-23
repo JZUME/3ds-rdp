@@ -25,8 +25,7 @@
  *
  * Only sealed entries are kept in memory; a password is opened into the
  * caller's buffer when it is needed, and the key is derived for each use
- * and cleared after it. Main thread only. The plain `make` build has none
- * of this (rdp_stub.c): passwords_supported() is false.
+ * and cleared after it. Main thread only.
  */
 
 typedef enum {
@@ -34,9 +33,6 @@ typedef enum {
 	PASSWORD_FOUND,  /* in the buffer */
 	PASSWORD_BROKEN, /* saved, but it did not open: forgotten in memory, ask for it */
 } password_lookup;
-
-/* The build can save passwords at all. */
-bool passwords_supported(void);
 
 /*
  * After diag_init() and the profiles: load CREDENTIALS_PATH if enabled

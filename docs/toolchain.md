@@ -32,7 +32,7 @@ To bump it:
 
 1. Pick a dated tag from [Docker Hub](https://hub.docker.com/r/devkitpro/devkitarm/tags) and read its digest there, or with `docker buildx imagetools inspect devkitpro/devkitarm:<tag>` (the top-level `Digest:`).
 2. Set `DEVKITARM_IMAGE=devkitpro/devkitarm:<tag>@sha256:<digest>` in `scripts/freerdp-pins.sh`, and the same string in every `container:` line under `.github/workflows/` and in `.devcontainer/devcontainer.json`.
-3. Run `./scripts/check-image-pin.sh` (the Build workflow's `pins` job runs it too): it fails if any of them differ.
+3. Run `./scripts/check-image-pin.sh` (the Checks workflow's `pins` job runs it too): it fails if any of them differ.
 4. Let CI build, then update the package table below from the *Record toolchain* step's output.
 
 ## makerom and bannertool
@@ -74,9 +74,9 @@ Host-side tools (`3dstools`, `picasso`, `tex3ds`, `general-tools`) live in the `
 XferCommand = /usr/bin/wget -U "dkp-pacman" --passive-ftp -c -O %o %u
 ```
 
-After a successful `make`, run `./scripts/print-toolchain.sh` and keep this file in sync if versions moved.
+After a successful `./scripts/freerdp-3ds-build.sh`, run `./scripts/print-toolchain.sh` and keep this file in sync if versions moved.
 
-GitHub Actions builds `3ds-rdp.3dsx` in `devkitpro/devkitarm` and uploads it as an artifact. A Codespace using `.devcontainer/devcontainer.json` is the same image: after create, `3ds-rdp.3dsx` should already be in the workspace root. Use that or the Actions artifact if a local install is blocked.
+GitHub Actions builds `3ds-rdp.3dsx` and `3ds-rdp.cia` with FreeRDP in `devkitpro/devkitarm` and uploads them as the `freerdp-3ds` artifact. A Codespace using `.devcontainer/devcontainer.json` is the same image: after create (which runs `scripts/freerdp-3ds-build.sh`), `3ds-rdp.3dsx` should already be in the workspace root. Use that or the Actions artifact if a local install is blocked.
 
 ## Hardware verification
 

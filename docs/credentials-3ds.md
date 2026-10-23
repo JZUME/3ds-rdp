@@ -14,7 +14,6 @@ Until now the password was typed for every connection and never kept ([T13](prof
 - **Off:** exactly as in T13. Nothing is read from or written to `credentials.bin`, the password prompt has no **Remember** button, and **A** after a drop asks for the password.
 - **Turning it on** takes two touches. The first shows, in plain words, what the encryption protects against and what it does not ([threat model](#threat-model)); the second turns it on. If this console's secret cannot be read, it stays off and the tab says so.
 - **Turning it off** takes two touches too ("Delete all?"). It deletes `credentials.bin` (and any `credentials.bin.tmp`), clears the store and any password waiting to be saved from memory, and the log says whether the file is gone.
-- The plain `make` build (no FreeRDP, no OpenSSL) cannot connect, so it has nothing to save: the row says **Not in this build**.
 
 ## Saving and using a password
 
@@ -106,7 +105,6 @@ An optional PIN mixed into the key would protect against someone holding the con
 | `source/platform/secret_input.c`, `Makefile` | The keyboard memory wipe (`--wrap=memalign,--wrap=free`) |
 | `source/rdp/rdp_probe.c` | Saved password, **Remember**, commit after connecting, the countdown and the refusal rules |
 | `source/ui/ui_settings.c`, `source/ui/ui_hosts.c` | **Passwords** on the Settings tab; **pw saved**, **Forget**, and forgetting on delete and edits on the Hosts tab |
-| `source/rdp/rdp_stub.c` | The plain `make` build: no saved passwords |
 
 ## Host test
 
