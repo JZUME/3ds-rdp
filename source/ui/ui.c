@@ -10,6 +10,11 @@
  * and Logs.
  * Each change of mode goes back to the mode's first tab.
  *
+ * ZL and ZR (New 3DS) step through the tabs in either mode, and so do L
+ * and R while choosing a host (during a connection they turn the wheel).
+ * While choosing a host the D-pad, A and B go to the tab shown too (Up and
+ * Down select a profile outside the Settings tab).
+ *
  * The tab bar takes the console rows above the panel (PLATFORM_TAB_ROWS),
  * so the consoles never print over it. While another tab than Logs is
  * shown the consoles print off-screen (platform_bottom_console_hidden());
@@ -182,6 +187,32 @@ static void select_tab(tab next)
 	diag_logf("ui: %s tab", s_tab_names[next]);
 }
 
+/* L and R: the previous or next tab of the mode, round again. */
+static void step_tab(int step)
+{
+	int tab_count;
+	const tab *tabs = mode_tabs(&tab_count);
+	int i = 0;
+
+	while (i < tab_count && tabs[i] != s_tab) {
+		i++;
+	}
+	select_tab(tabs[(i + tab_count + step) % tab_count]);
+}
+
+/* The buttons while choosing a host. SELECT, START, X and Y are main.c's and ui_top.c's. */
+static void host_buttons(u32 down)
+{
+	if (s_tab == TAB_HOSTS) {
+		hosts_buttons(down);
+	} else if (s_tab == TAB_SETTINGS) {
+		settings_buttons(down);
+	} else if (down & (KEY_DUP | KEY_DDOWN)) {
+		/* The top screen shows the selected profile on every tab. */
+		ui_profile_step((down & KEY_DDOWN) ? 1 : -1);
+	}
+}
+
 void ui_init(void)
 {
 	/* The profiles are needed even without the screen: SELECT connects to the selected one. */
@@ -204,6 +235,7 @@ void ui_update(u32 down, u32 held)
 	u64 now = diag_now_ms();
 	int tab_count;
 	const tab *tabs;
+	bool switched = false;
 
 	if (!s_ready) {
 		return;
@@ -218,6 +250,17 @@ void ui_update(u32 down, u32 held)
 		s_session = !s_session;
 		diag_logf("ui: %s tabs", s_session ? "session" : "host");
 		select_tab(mode_tabs(&tab_count)[0]);
+		switched = true;
+	}
+	/* Not on the frame the mode changed: that press ended or started the connection. */
+	if (!switched) {
+		u32 tab_keys = KEY_ZL | KEY_ZR | (s_session ? 0 : KEY_L | KEY_R);
+
+		if (down & tab_keys) {
+			step_tab((down & (KEY_R | KEY_ZR)) ? 1 : -1);
+		} else if (!s_session) {
+			host_buttons(down);
+		}
 	}
 
 	tabs = mode_tabs(&tab_count);

@@ -19,6 +19,9 @@ void hosts_draw(u16 *fb, int top);
 /* A touch began on the tab, in screen pixels. */
 void hosts_touch(int x, int y, int top);
 
+/* The frame's buttons while the tab is shown: Up and Down select a profile, A connects, B cancels. */
+void hosts_buttons(u32 down);
+
 /* Changes whenever something drawn would change, including a connection starting or ending. */
 u32 hosts_generation(void);
 

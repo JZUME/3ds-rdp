@@ -10,7 +10,8 @@
 #include "rdp/region.h"
 
 /*
- * The lower screen (T12, T11, T13): tabs picked by touching the tab bar.
+ * The lower screen (T12, T11, T13): tabs picked by touching the tab bar,
+ * or with ZL and ZR (and L and R while choosing a host).
  * Choosing a host shows Hosts, Settings and Logs; a connection, from its
  * start until it is closed, Keys, Pad, Touch and Logs. Each change goes
  * back to the first of them.
@@ -86,7 +87,7 @@ u32 ui_connect_timeout_ms(void);
 /* Below the status header: the selected profile and the buttons. */
 void ui_top_draw(void);
 
-/* X and Y edit the selected profile's host and port; Up and Down select one. */
+/* X and Y edit the selected profile's host and port. */
 void ui_top_update(u32 keys_down);
 
 /*

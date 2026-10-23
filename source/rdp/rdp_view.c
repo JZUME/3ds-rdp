@@ -866,7 +866,7 @@ static void arrow_keys(u32 down, u32 held, u32 up, u64 now)
 	}
 }
 
-/* L and R as one wheel notch up or down, repeating while held. */
+/* L and R as one wheel notch up or down, repeating while held (ZL and ZR step the lower screen's tabs). */
 static void wheel(u32 down, u32 held, u64 now)
 {
 	int steps = 0;

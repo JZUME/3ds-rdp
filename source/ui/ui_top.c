@@ -4,9 +4,9 @@
  *
  *   X   edit the selected profile's host (with none yet, add one)
  *   Y   edit its port
- *   Up / Down   select the previous or next profile
  *
- * SELECT connects (main.c).
+ * SELECT connects (main.c); L, R, the D-pad, A and B work the lower
+ * screen's tabs (ui.c).
  */
 #include <stdio.h>
 #include <3ds.h>
@@ -54,8 +54,9 @@ void ui_top_draw(void)
 		row(ROW_FIRST + 5, "sockets unavailable");
 	}
 
-	row(ROW_LAST - 3, "SELECT connect   START exit");
-	row(ROW_LAST - 2, "X edit host   Y edit port   \x18/\x19 profile");
+	row(ROW_LAST - 4, "SELECT connect   START exit");
+	row(ROW_LAST - 3, "X edit host   Y edit port");
+	row(ROW_LAST - 2, "L/R tab  \x18/\x19 select  A choose  B cancel");
 	row(ROW_LAST - 1, "CPU, logging, help: Settings tab");
 }
 
@@ -65,9 +66,6 @@ void ui_top_update(u32 keys_down)
 		ui_profile_edit_host();
 	} else if (keys_down & KEY_Y) {
 		ui_profile_edit_port();
-	} else if (keys_down & (KEY_DUP | KEY_DDOWN)) {
-		/* Down to the next profile, as the Hosts tab lists them. */
-		ui_profile_step((keys_down & KEY_DDOWN) ? 1 : -1);
 	} else {
 		return;
 	}
