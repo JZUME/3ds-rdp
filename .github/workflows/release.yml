@@ -2,8 +2,9 @@ name: Release
 
 # Publishing a GitHub release builds the app with the FreeRDP backend, reports
 # the release tag as its version (a leading "v" is dropped: v0.1.0 is 0.1.0),
-# and attaches 3ds-rdp.3dsx and 3ds-rdp.cia to the release. A tag that is not a
-# version (v1.2.3, 1.2, 1.2.3-beta.1) fails the build before anything runs.
+# and attaches 3ds-rdp.3dsx, 3ds-rdp.cia, LICENSE and THIRD_PARTY_NOTICES.md to the
+# release. A tag that is not a version (v1.2.3, 1.2, 1.2.3-beta.1) fails the
+# build before anything runs.
 on:
   release:
     types: [published]
@@ -47,13 +48,15 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
         run: APP_VERSION="${TAG#v}" BUILD_CIA=1 ./scripts/freerdp-3ds-build.sh | tee freerdp-3ds-report.txt
 
-      - name: Upload .3dsx, .cia and report
+      - name: Upload .3dsx, .cia, licences and report
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release
           path: |
             3ds-rdp.3dsx
             3ds-rdp.cia
+            LICENSE
+            THIRD_PARTY_NOTICES.md
             freerdp-3ds-report.txt
 
   publish:
@@ -62,13 +65,15 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Download .3dsx and .cia
+      - name: Download .3dsx, .cia and licences
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release
 
-      - name: Attach .3dsx and .cia to the release
+      # The binaries link FreeRDP and OpenSSL (Apache-2.0), whose licence has to
+      # travel with them, so the licence and notices are attached too.
+      - name: Attach .3dsx, .cia and licences to the release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$TAG" 3ds-rdp.3dsx 3ds-rdp.cia --clobber --repo "$GITHUB_REPOSITORY"
+        run: gh release upload "$TAG" 3ds-rdp.3dsx 3ds-rdp.cia LICENSE THIRD_PARTY_NOTICES.md --clobber --repo "$GITHUB_REPOSITORY"

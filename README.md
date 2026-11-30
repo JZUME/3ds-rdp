@@ -8,7 +8,7 @@ A New 3DS or New 2DS XL is recommended. Hosts that only offer the RDP graphics p
 
 ## Install
 
-Download `3ds-rdp.3dsx` or `3ds-rdp.cia` from the [latest release](https://github.com/soup-bowl/3ds-rdp/releases/latest). You need a console with custom firmware.
+Download `3ds-rdp.3dsx` or `3ds-rdp.cia` from the [latest release](https://github.com/JZUME/3ds-rdp/releases/latest). You need a console with custom firmware.
 
 - **3DSX:** copy it to `sdmc:/3ds/` and launch it from the Homebrew Launcher.
 - **CIA:** install it with FBI or another CIA installer, then start it from the HOME Menu.
@@ -78,6 +78,10 @@ The app is only built this way: a plain `make` stops and points to the script.
 On GitHub, the **3DS FreeRDP cross-build** workflow uploads both as the `freerdp-3ds` artifact, and each release has them attached.
 
 More detail on the port, the controls and the hardware test procedures is in [docs/](docs/).
+
+## Licence
+
+3DS RDP is licensed under the [Apache License 2.0](LICENSE). It is built on FreeRDP, WinPR and OpenSSL (also Apache-2.0) and libctru (zlib); see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ---
 
